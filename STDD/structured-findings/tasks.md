@@ -66,7 +66,7 @@ language: zh-TW
 - 檔案：`docs/us/architecture.md`、`docs/tw/architecture.md`（note 最後一行的 findings 區塊格式、白名單欄位、「沒有區塊＝未知」、區塊內是未經清理的原文）；`eval/README.md`（報告的 `Findings:` 行）。
 - Verification command: `grep -c 'mrinspect:findings' docs/us/architecture.md docs/tw/architecture.md && grep -c 'Findings:' eval/README.md`
 
-## T8 `[ ]` [INFRA] 全套 gate
+## T8 `[x]` [INFRA] 全套 gate
 
 - 原因：跑既有的建置與檢查指令，不寫新行為。
 - 逐一執行，全機同時只跑一個：`make build`、`make test`、`make lint-lane-ids`、`make lint`、`make vuln`。任何一個不過就停下回報。
