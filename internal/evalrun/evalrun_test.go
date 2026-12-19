@@ -649,6 +649,7 @@ func TestWriteReport_OnePromptBreakdownOutputUnchanged(t *testing.T) {
 		"## 01-breakdown.diff\n\n" +
 		"### single\n\n" +
 		"review body\n\n" +
+		"Findings: available=false partial=false count=0\n\n" +
 		breakdown + "\n\n" +
 		"Token subtotal: 0\n\n"
 	if got != want {

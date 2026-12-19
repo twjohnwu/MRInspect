@@ -203,6 +203,9 @@ func WriteReport(path string, report Report) error {
 			} else {
 				rendered.WriteString(strings.TrimSpace(modeReport.Result.Outcome.ReviewText))
 				rendered.WriteString("\n\n")
+				findings := modeReport.Result.Outcome.Findings
+				fmt.Fprintf(&rendered, "Findings: available=%t partial=%t count=%d\n\n",
+					findings.Available, findings.Partial, len(findings.Findings))
 				if modeReport.Result.Mode == reviewer.EvalModeReflect {
 					switch {
 					case !modeReport.Result.Outcome.ReflectApplied:

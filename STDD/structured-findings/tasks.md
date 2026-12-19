@@ -42,7 +42,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`；`go build ./... && go vet ./...` 綠。
 - Verification command: `go test ./internal/reviewer/ -run 'TestStructuredFindings_AllModesReturnFindings' -count=1 -v`
 
-## T5 `[ ]` `S-07` [MODIFY] eval 報告的 Findings 行
+## T5 `[x]` `S-07` [MODIFY] eval 報告的 Findings 行
 
 - 檔案：`internal/evalrun/evalrun.go`（`WriteReport` :174，成功段落 :203-219）、`internal/evalrun/evalrun_test.go`（`TestWriteReport_OnePromptBreakdownOutputUnchanged` :631 的 `want`，只加一行）、`internal/evalrun/evalrun_findings_test.go`（NEW）
 - RED：`TestEvalReport_ListsFindingsSummary`（REQ-04 / S-07）：兩個 fixture；第一個的 single 段落有 `Findings: available=true partial=false count=2`，reflect 段落有 `Findings: available=false partial=false count=0`；第二個 fixture 的兩個段落都沒有 `Findings:` 行。provider 以 `testfake.FakeProvider` 的 `ResponsesByPromptContains` 或佇列回覆依 fixture 區分；做不到時改為直接組 `Report` 字面值（`ModeResult.Err` 非 nil 的段落）。
