@@ -222,9 +222,13 @@ func sectionLines(t *testing.T, prompt string) []string {
 	}
 	var lines []string
 	for _, l := range strings.Split(prompt[idx+len(otherFilesHeader):], "\n") {
-		if l != "" {
-			lines = append(lines, l)
+		if l == "" {
+			if len(lines) == 0 {
+				continue
+			}
+			break
 		}
+		lines = append(lines, l)
 	}
 	return lines
 }

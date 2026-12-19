@@ -495,7 +495,7 @@ func (p *modeRoutingProvider) Generate(_ context.Context, reviewPrompt string, _
 			return fmt.Sprintf(`{"laneId":%q,"findings":[{"title":%q,"severity":"low","rationale":"lane completed"}]}`, laneID, "finding-"+laneID), nil
 		}
 	}
-	if reviewPrompt == "reflection" {
+	if strings.HasPrefix(reviewPrompt, "reflection") {
 		return "REVIEW VALIDATED", nil
 	}
 	return "## Code Review\n## Findings\n" + singleReviewSentinel + "\n## Verdict\nApproved", nil

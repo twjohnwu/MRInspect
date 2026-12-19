@@ -504,23 +504,27 @@ func (r *MRInspectReviewer) generateReview(ctx context.Context, codeDiff string,
 
 	var reviewContent string
 	var lastErr error
+	var sentPrompt string
 	dumpsEnabled := r.cfg.ReviewDumpEnabled
 	for attempt := 1; attempt <= r.cfg.Validation.AIRetryAttempts; attempt++ {
 		if attempt > 1 {
-			reviewPrompt = r.buildRetryPrompt(reviewPrompt, lastErr)
+			// Retry from the prompt actually sent last time (contract included).
+			reviewPrompt = r.buildRetryPrompt(sentPrompt, lastErr)
 			r.log.Info("retrying AI call", "attempt", attempt, "reason", lastErr.Error())
 		}
+
+		sentPrompt = reviewPrompt + singleFindingsContract
 
 		var rawResponse string
 		var err error
 		var degraded []string
 		if enrichmentActive {
 			var round enrich.RoundResult
-			round, err = enrich.RunRound(ctx, turnProvider, reviewPrompt, r.enrich, r.aiOptions())
+			round, err = enrich.RunRound(ctx, turnProvider, sentPrompt, r.enrich, r.aiOptions())
 			rawResponse = round.Text
 			degraded = round.Degraded
 		} else {
-			rawResponse, err = r.callAI(ctx, reviewPrompt)
+			rawResponse, err = r.callAI(ctx, sentPrompt)
 		}
 		if err != nil {
 			lastErr = err
@@ -577,7 +581,7 @@ func (r *MRInspectReviewer) selfReflectWithStatus(ctx context.Context, review st
 	}
 	reflectPrompt := r.prompt.ComposeSelfReflectionPrompt(loadedProject, review)
 	r.logSelfReflectPromptBreakdown(review, reflectPrompt)
-	result, err := r.callAI(ctx, reflectPrompt)
+	result, err := r.callAI(ctx, reflectPrompt+singleFindingsContract)
 	if err != nil {
 		r.log.Warn("self-reflection failed", "error", err)
 		return review, false, false

@@ -6,7 +6,7 @@ language: zh-TW
 
 依 test file 分組。例外：`internal/reviewer/structured_findings_test.go` 承載 S-01 到 S-06，拆成 T1 到 T4 四個 task，原因是它們依序疊在同一條呼叫鏈上（契約 → 切開 → reflect → 三種模式），合成一個 task 會跨 6 個以上檔案，超過一次 dispatch 的範圍，且各組需各自的 RED/GREEN commit；後一個 task 只在前一個標 `[x]` 後才重開該檔。所有測試指令全機同時只跑一個。
 
-## T1 `[ ]` `S-01` [MODIFY] 契約接在 single 與 reflect 的 prompt 尾端
+## T1 `[x]` `S-01` [MODIFY] 契約接在 single 與 reflect 的 prompt 尾端
 
 - 檔案：`internal/reviewer/findings.go`（NEW：`findingsSeparator`、`singleFindingsContract`，全文見 design-be.md「契約文字」）、`internal/reviewer/reviewer.go`（`generateReview` :474 的 prompt 組裝 :483-491 與重試 :510、`selfReflectWithStatus` :573 的 prompt :578）、`internal/reviewer/reviewer_test.go`（`modeRoutingProvider` :498，只改替身的比對方式）、`internal/reviewer/incremental_rules_test.go`（輔助函式 `sectionLines` :217，只改輔助函式）、`internal/reviewer/structured_findings_test.go`（NEW）
 - RED：`TestStructuredFindings_ContractOnlyOnSinglePrompt`（REQ-01 / S-01）：single 第一次與重試的 prompt 都以 `singleFindingsContract` 結尾，且第一次以 `ComposeReviewPrompt` 的完整輸出開頭；reflect 的 reflection prompt 以契約結尾；multi 每個 lane 的 prompt 不含 `MRINSPECT-FINDINGS-JSON`。stub：先在 `findings.go` 定義兩個常數（契約先給空字串以外的佔位值會讓測試誤過，所以常數直接給全文），不接到任何 prompt，使 RED 以斷言失敗收場。
