@@ -72,16 +72,16 @@ language: zh-TW
 - 逐一執行，全機同時只跑一個：`make build`、`make test`、`make lint-lane-ids`、`make lint`、`make vuln`。任何一個不過就停下回報。
 - Verification command: `make build && make test && make lint-lane-ids && make lint && make vuln`
 
-## T9 `[ ]` `S-03` [MODIFY] 模型開始寫 JSON 區塊後不貼尾段
+## T9 `[x]` `S-03` [MODIFY] 模型開始寫 JSON 區塊後不貼尾段
 
-- 檔案：`internal/reviewer/findings.go`（`splitSingleReply` 多回傳尾段是否被丟棄）、`internal/reviewer/reviewer.go`（`logFindingsUnavailable` 加 `tail_dropped` 欄位，與傳遞該值所需的最小改動）、`internal/reviewer/structured_findings_test.go`
+- 檔案：`internal/reviewer/findings.go`（`FindingsResult` 加未匯出欄位 `tailDropped`）、`internal/reviewer/reviewer.go`（`logFindingsUnavailable` 加 `tail_dropped` 欄位，與傳遞該值所需的最小改動）、`internal/reviewer/structured_findings_test.go`
 - RED：改寫 `TestStructuredFindings_SingleKeepsFullTextWhenNotSplit`（REQ-02 / S-03），表格驅動，列與 spec「single 回覆的處理」中 Scenario 為 S-03 的 10 列一一對應；每列斷言貼出的 body、`reason`、`tail_dropped`，以及記號字串不出現在 log。同一檔另加切分邏輯的直接測試：CRLF 輸入、fenced block 內容超過 `lane.DefaultMaxResponseBytes`（`parse_failed`）、缺 `laneId`（`parse_failed`）。
 - GREEN：`splitSingleReply` 依 spec REQ-02 決定審查文字；既有測試不需修改即仍綠（`TestStructuredFindings_SingleKeepsFullTextWhenNotSplit` 除外）。
 - REFACTOR：SOLID＋DRY 檢查。
 - Spec re-check：`/stdd-lint`；既有 `go test ./internal/reviewer/ -count=1` 全綠。
 - Verification command: `go test ./internal/reviewer/ -run 'TestStructuredFindings' -count=1 -v`
 
-## T10 `[ ]` [INFRA] 補 findings 區塊在 multi 與更新路徑的測試
+## T10 `[x]` [INFRA] 補 findings 區塊在 multi 與更新路徑的測試
 
 - 原因：只加測試、不改行為，沒有對應的新 scenario；審查指出 S-08 到 S-10 只涵蓋 single 模式新建 note。
 - 檔案：`internal/reviewer/findings_block_test.go`

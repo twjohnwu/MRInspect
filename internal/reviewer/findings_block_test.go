@@ -546,3 +546,39 @@ func TestFindingsBlock_Omitted(t *testing.T) {
 		})
 	}
 }
+
+// TestFindingsBlock_MultiPartialOnUpdatePath verifies REQ-05: a multi run with
+// one failed lane updates the existing bot note and its block carries
+// partial=true with a non-empty reportedBy on every finding.
+func TestFindingsBlock_MultiPartialOnUpdatePath(t *testing.T) {
+	r, gl, provider, _ := incrFixture(t, "multi", false, incrState())
+	provider.laneErrors["code-diff"] = errors.New("code diff provider unavailable")
+
+	r.Run(context.Background())
+
+	if len(gl.updateCalls) != 1 || gl.postCalls != 0 {
+		t.Fatalf("UpdateNote/PostNote calls = %d/%d, want 1/0", len(gl.updateCalls), gl.postCalls)
+	}
+	body := gl.updateCalls[0].body
+	block := decodeBlock(t, body)
+	if !block.partial {
+		t.Error("partial = false, want true with one failed lane")
+	}
+	if len(block.views) != 1 {
+		t.Fatalf("block findings = %d, want 1", len(block.views))
+	}
+	for i, raw := range block.raw {
+		var reported struct {
+			ReportedBy []string `json:"reportedBy"`
+		}
+		if err := json.Unmarshal(raw, &reported); err != nil {
+			t.Fatalf("decode finding %d: %v", i, err)
+		}
+		if len(reported.ReportedBy) == 0 {
+			t.Errorf("finding %d reportedBy is empty or null: %s", i, truncateForLog(string(raw)))
+		}
+		if !strings.Contains(string(block.keys[i]["reportedBy"]), "[\"") {
+			t.Errorf("finding %d raw reportedBy = %s, want a non-empty array", i, block.keys[i]["reportedBy"])
+		}
+	}
+}
