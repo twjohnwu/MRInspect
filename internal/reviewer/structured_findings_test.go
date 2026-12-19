@@ -12,6 +12,7 @@ import (
 
 	"mrinspect/internal/ai"
 	"mrinspect/internal/gitlab"
+	"mrinspect/internal/lane"
 	"mrinspect/internal/project"
 	"mrinspect/internal/rag"
 	"mrinspect/internal/rag/resources"
@@ -242,6 +243,12 @@ func TestStructuredFindings_SingleParsesAndStrips(t *testing.T) {
 	}
 }
 
+// singleTestBlockTitled is a valid single-lane payload whose finding title is
+// title, so a second marker can sit inside the content after the separator.
+func singleTestBlockTitled(title string) string {
+	return `{"laneId":"single","findings":[{"title":"` + title + `","severity":"high","rationale":"why"}]}`
+}
+
 // TestStructuredFindings_SingleKeepsFullTextWhenNotSplit verifies REQ-02 / S-03,
 // one row per S-03 row of the spec decision table "single 回覆的處理", in order.
 func TestStructuredFindings_SingleKeepsFullTextWhenNotSplit(t *testing.T) {
@@ -249,29 +256,55 @@ func TestStructuredFindings_SingleKeepsFullTextWhenNotSplit(t *testing.T) {
 	mr := gitlab.MergeRequest{IID: 7, Title: "Structured findings"}
 	sep := findingsSeparator
 	fence := singleTestFence
-	valid := singleTestValidBlock
 
 	cases := []struct {
-		name   string
-		marker string
-		tail   string
-		reason string
+		name        string
+		marker      string
+		second      string // marker inside the content after the separator; empty when none
+		tail        func(second string) string
+		fullText    bool // true: the whole raw reply is posted; false: only the text before the separator
+		reason      string
+		tailDropped bool
 	}{
-		{"no separator", "ROW-NO-SEPARATOR", "\n" + fence + "json\n" + valid + "\n" + fence, "no_separator"},
-		{"two separators", "ROW-TWO-SEPARATORS", singleTestTail(valid) + "\n" + sep, "multiple_separators"},
-		{"text after fence", "ROW-TEXT-AFTER-FENCE", singleTestTail(valid) + "\ntrailing prose", "bad_fence"},
-		{"two fenced blocks", "ROW-TWO-FENCES", singleTestTail(valid) + "\n" + fence + "json\n" + valid + "\n" + fence, "bad_fence"},
-		{"object then text", "ROW-OBJECT-THEN-TEXT", singleTestTail(valid + "\ntrailing prose"), "invalid_json"},
-		{"array of objects", "ROW-JSON-ARRAY", singleTestTail("[" + valid + "]"), "invalid_json"},
-		{"wrong laneId", "ROW-WRONG-LANE", singleTestTail(`{"laneId":"multi","findings":[]}`), "parse_failed"},
+		{"no separator", "ROW-NO-SEPARATOR", "", func(string) string {
+			return "\n" + fence + "json\n" + singleTestValidBlock + "\n" + fence
+		}, true, "no_separator", false},
+		{"two separators", "ROW-TWO-SEPARATORS", "ROW-TWO-SEPARATORS-TAIL", func(s string) string {
+			return singleTestTail(singleTestBlockTitled(s)) + "\n" + sep
+		}, true, "multiple_separators", false},
+		{"text after separator, no fence", "ROW-PROSE-AFTER-SEP", "ROW-PROSE-AFTER-SEP-TAIL", func(s string) string {
+			return "\n" + sep + "\nplain prose " + s
+		}, true, "bad_fence", false},
+		{"separator is last line", "ROW-SEP-LAST", "", func(string) string {
+			return "\n" + sep
+		}, false, "bad_fence", true},
+		{"truncated JSON, no closing fence", "ROW-TRUNCATED", "ROW-TRUNCATED-TAIL", func(s string) string {
+			return "\n" + sep + "\n" + fence + "json\n" + `{"laneId":"single","findings":[{"title":"` + s
+		}, false, "bad_fence", true},
+		{"text after fenced block", "ROW-TEXT-AFTER-FENCE", "ROW-TEXT-AFTER-FENCE-TAIL", func(s string) string {
+			return singleTestTail(singleTestValidBlock) + "\ntrailing prose " + s
+		}, false, "bad_fence", true},
+		{"two fenced blocks", "ROW-TWO-FENCES", "ROW-TWO-FENCES-TAIL", func(s string) string {
+			return singleTestTail(singleTestValidBlock) + "\n" + fence + "json\n" + singleTestBlockTitled(s) + "\n" + fence
+		}, false, "bad_fence", true},
+		{"object then text", "ROW-OBJECT-THEN-TEXT", "ROW-OBJECT-THEN-TEXT-TAIL", func(s string) string {
+			return singleTestTail(singleTestValidBlock + "\ntrailing prose " + s)
+		}, false, "invalid_json", true},
+		{"array of objects", "ROW-JSON-ARRAY", "ROW-JSON-ARRAY-TAIL", func(s string) string {
+			return singleTestTail("[" + singleTestBlockTitled(s) + "]")
+		}, false, "invalid_json", true},
+		{"wrong laneId", "ROW-WRONG-LANE", "ROW-WRONG-LANE-TAIL", func(s string) string {
+			return singleTestTail(`{"laneId":"multi","findings":[{"title":"` + s + `","severity":"high","rationale":"why"}]}`)
+		}, false, "parse_failed", true},
 	}
-	if len(cases) != 7 {
-		t.Fatalf("case count = %d, want the 7 S-03 rows", len(cases))
+	if len(cases) != 10 {
+		t.Fatalf("case count = %d, want the 10 S-03 rows", len(cases))
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			reply := singleTestReview(tc.marker) + tc.tail
+			review := singleTestReview(tc.marker)
+			reply := review + tc.tail(tc.second)
 			r, gl, provider, logs := singleTestFixture(t, configurableValidator{}, 1, reply)
 
 			content, _, status, err := r.generateReviewForExplicitModeWithStatus(ctx, EvalModeSingle, "diff --git a/a.go b/a.go", nil, mr)
@@ -282,13 +315,25 @@ func TestStructuredFindings_SingleKeepsFullTextWhenNotSplit(t *testing.T) {
 				t.Fatalf("post review: %v", err)
 			}
 
+			reviewText := review
+			if tc.fullText {
+				reviewText = reply
+			}
 			note := gl.lastNote(t)
 			if !strings.Contains(note, tc.marker) {
 				t.Errorf("posted note lost marker %q", tc.marker)
 			}
-			wantNote := ReviewNoteMarker + "\n" + r.validator.SanitizeInput(r.cleanResponse(reply))
+			wantNote := ReviewNoteMarker + "\n" + r.validator.SanitizeInput(r.cleanResponse(reviewText))
 			if note != wantNote {
-				t.Errorf("posted note = %q, want the full cleaned reply %q", note, wantNote)
+				t.Errorf("posted note = %q, want %q", note, wantNote)
+			}
+			if !tc.fullText {
+				if strings.Contains(note, findingsSeparator) {
+					t.Errorf("posted note contains %q: %q", findingsSeparator, note)
+				}
+				if tc.second != "" && strings.Contains(note, tc.second) {
+					t.Errorf("posted note contains second marker %q: %q", tc.second, note)
+				}
 			}
 			if status.findings.Available {
 				t.Errorf("findings available = true, want false")
@@ -301,14 +346,53 @@ func TestStructuredFindings_SingleKeepsFullTextWhenNotSplit(t *testing.T) {
 			if got := warns[0]["reason"]; got != tc.reason {
 				t.Errorf("warn reason = %v, want %q", got, tc.reason)
 			}
-			if strings.Contains(allLogs, tc.marker) {
-				t.Errorf("log records contain marker %q", tc.marker)
+			if got, ok := warns[0]["tail_dropped"].(bool); !ok || got != tc.tailDropped {
+				t.Errorf("warn tail_dropped = %v (present as bool: %v), want %v", warns[0]["tail_dropped"], ok, tc.tailDropped)
+			}
+			for _, m := range []string{tc.marker, tc.second} {
+				if m != "" && strings.Contains(allLogs, m) {
+					t.Errorf("log records contain marker %q", m)
+				}
 			}
 			if provider.calls != 1 {
 				t.Errorf("Generate calls = %d, want 1", provider.calls)
 			}
 		})
 	}
+}
+
+// TestStructuredFindings_SplitSingleReplyEdgeCases exercises splitSingleReply directly.
+func TestStructuredFindings_SplitSingleReplyEdgeCases(t *testing.T) {
+	review := singleTestReview("EDGE-REVIEW")
+	t.Run("CRLF line endings", func(t *testing.T) {
+		reply := review + singleTestTail(singleTestValidBlock)
+		reply = strings.ReplaceAll(reply, "\n", "\r\n")
+		text, res, reason := splitSingleReply(reply)
+		if !res.Available || reason != "" {
+			t.Fatalf("available=%v reason=%q, want true/empty", res.Available, reason)
+		}
+		if strings.Contains(text, findingsSeparator) {
+			t.Errorf("review text contains separator: %q", text)
+		}
+		if !strings.Contains(text, "EDGE-REVIEW") {
+			t.Errorf("review text lost the review: %q", text)
+		}
+	})
+	t.Run("oversized fenced payload", func(t *testing.T) {
+		big := strings.Repeat("x", lane.DefaultMaxResponseBytes+1)
+		payload := `{"laneId":"single","findings":[{"title":"t","severity":"high","rationale":"` + big + `"}]}`
+		_, res, reason := splitSingleReply(review + singleTestTail(payload))
+		if res.Available || reason != "parse_failed" {
+			t.Errorf("available=%v reason=%q, want false/parse_failed", res.Available, reason)
+		}
+	})
+	t.Run("missing laneId", func(t *testing.T) {
+		payload := `{"findings":[{"title":"t","severity":"high","rationale":"why"}]}`
+		_, res, reason := splitSingleReply(review + singleTestTail(payload))
+		if res.Available || reason != "parse_failed" {
+			t.Errorf("available=%v reason=%q, want false/parse_failed", res.Available, reason)
+		}
+	})
 }
 
 // TestStructuredFindings_RetryUsesAdoptedAttempt verifies REQ-02 / S-04.

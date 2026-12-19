@@ -573,12 +573,13 @@ func (r *MRInspectReviewer) generateReviewWithFindings(ctx context.Context, code
 }
 
 // logFindingsUnavailable warns when structured findings could not be split from
-// a reply. Only the reason is logged, never reply content.
+// a reply. Only the reason and whether the tail was dropped are logged, never
+// reply content.
 func (r *MRInspectReviewer) logFindingsUnavailable(res FindingsResult) {
 	if res.reason == "" {
 		return
 	}
-	r.log.Warn("structured findings unavailable", "reason", res.reason)
+	r.log.Warn("structured findings unavailable", "reason", res.reason, "tail_dropped", res.tailDropped)
 }
 
 func (r *MRInspectReviewer) callAI(ctx context.Context, reviewPrompt string) (string, error) {

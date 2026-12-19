@@ -23,6 +23,8 @@ type FindingsResult struct {
 	Partial   bool
 	// reason says why Available is false; callers log it, pure code never does.
 	reason string
+	// tailDropped is true when an unusable tail was cut from the posted review text.
+	tailDropped bool
 }
 
 const (
@@ -38,8 +40,10 @@ const (
 )
 
 // splitSingleReply separates the findings tail from a single-mode reply.
-// It is pure: the caller logs reason. When the tail is unusable the review text
-// is the complete raw reply, so no review text is ever lost.
+// It is pure: the caller logs reason. When the tail is unusable and is
+// recognisably a findings tail (empty, or opening with a bare or json code
+// fence), the review text is the text before the separator and tailDropped is
+// set. Every other unusable reply keeps the complete raw reply as review text.
 func splitSingleReply(raw string) (reviewText string, res FindingsResult, reason string) {
 	fail := func(why string) (string, FindingsResult, string) {
 		return raw, FindingsResult{reason: why}, why
@@ -67,17 +71,25 @@ func splitSingleReply(raw string) (reviewText string, res FindingsResult, reason
 	for i := range tail {
 		tail[i] = strings.TrimSuffix(tail[i], "\r")
 	}
+	// failTail reports an unusable tail; a findings-shaped tail is dropped from the review text.
+	failTail := func(why string) (string, FindingsResult, string) {
+		if !isFindingsTail(tail) {
+			return fail(why)
+		}
+		text := strings.TrimRightFunc(raw[:sepOffset], unicode.IsSpace)
+		return text, FindingsResult{reason: why, tailDropped: true}, why
+	}
 	body, ok := fencedBody(tail)
 	if !ok {
-		return fail(reasonBadFence)
+		return failTail(reasonBadFence)
 	}
 
 	payload := strings.TrimSpace(body)
 	if len(payload) > lane.DefaultMaxResponseBytes {
-		return fail(reasonParseFailed)
+		return failTail(reasonParseFailed)
 	}
 	if !strings.HasPrefix(payload, "{") || !json.Valid([]byte(payload)) {
-		return fail(reasonInvalidJSON)
+		return failTail(reasonInvalidJSON)
 	}
 
 	parsed, err := lane.Parse(payload, lane.ParseLimits{
@@ -87,7 +99,7 @@ func splitSingleReply(raw string) (reviewText string, res FindingsResult, reason
 		MaxFieldChars:    lane.DefaultMaxFieldChars,
 	})
 	if err != nil || parsed.LaneID != singleLane {
-		return fail(reasonParseFailed)
+		return failTail(reasonParseFailed)
 	}
 
 	findings := make([]lane.MergedFinding, 0, len(parsed.Findings))
@@ -96,6 +108,13 @@ func splitSingleReply(raw string) (reviewText string, res FindingsResult, reason
 	}
 	text := strings.TrimRightFunc(raw[:sepOffset], unicode.IsSpace)
 	return text, FindingsResult{Findings: findings, Available: true}, ""
+}
+
+// isFindingsTail reports whether a trimmed tail is empty or opens with a bare
+// or json code fence, i.e. looks like an attempted findings block.
+func isFindingsTail(tail []string) bool {
+	open := strings.TrimRight(tail[0], " \t")
+	return open == "" || open == codeFence || open == codeFence+"json"
 }
 
 // fencedBody returns the lines between an opening json fence and a closing
