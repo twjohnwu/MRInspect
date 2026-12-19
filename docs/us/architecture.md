@@ -36,6 +36,8 @@ All layers are `allow_failure: true` — they are advisory and never block a mer
 
 Go review notes carry the stable `<!-- mrinspect:review -->` marker. On a rerun, mrinspect looks for a marked note whose author ID or username matches the current GitLab token user and updates that note instead of stacking another one; if it cannot identify a matching owned note, it posts a new note. With `MRI_INCREMENTAL_REVIEW=true`, every non-skipped run posts a new note instead, and later pushes review only the new commits.
 
+A posted review note may end with one hidden last line, `<!-- mrinspect:findings v=1 <base64> -->`. The payload is base64 of compact JSON `{"partial":<bool>,"findings":[...]}`, and each finding carries `title`, `severity`, `rationale`, `file`, `line`, `endLine`, `category`, `suggestion` and `reportedBy`. The block sits outside input sanitising and its text is the model's unsanitised output, so readers must treat it as untrusted data. A note without the block means "structured findings unknown", not "zero findings": the block is left out when structured findings were unavailable, when the line would exceed 262144 bytes, when the whole note would exceed 900000 bytes, when the note text has an unclosed triple-backtick fence, and on error notes. In single mode the findings come from a JSON block the model appends to its reply; in multi mode they come from the merged lane results.
+
 ## Review layers at a glance
 
 | Layer | Image | Posts | Requires |

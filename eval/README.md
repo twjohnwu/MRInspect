@@ -9,6 +9,8 @@ no precision/recall, and no pass/fail judgement of review quality.
 `ok`/`failed` in the report mean only that the mode-run completed or errored
 — not that the review itself was good.
 
+Each successful mode-run section in the report carries a line `Findings: available=<bool> partial=<bool> count=<n>` after the review text; failed mode-runs have no such line.
+
 ## Modes × fixtures
 
 | fixture | single | multi | reflect |

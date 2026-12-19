@@ -60,7 +60,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`；既有 `TestPostReview_UpdatesExistingNote`、`TestIncremental_*`、`TestIncrementalRules_*` 不需修改即仍綠。
 - Verification command: `go test ./internal/reviewer/ -run 'TestFindingsBlock|TestPostReview_UpdatesExistingNote|TestIncremental' -count=1 -v`
 
-## T7 `[ ]` [INFRA] 文件同步
+## T7 `[x]` [INFRA] 文件同步
 
 - 原因：只改說明文件，沒有可測的行為。
 - 檔案：`docs/us/architecture.md`、`docs/tw/architecture.md`（note 最後一行的 findings 區塊格式、白名單欄位、「沒有區塊＝未知」、區塊內是未經清理的原文）；`eval/README.md`（報告的 `Findings:` 行）。

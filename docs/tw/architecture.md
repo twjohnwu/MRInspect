@@ -36,6 +36,8 @@ mrinspect (Go)              superpowers layer
 
 Go 審查留言帶有固定的 `<!-- mrinspect:review -->` 標記。重跑時，mrinspect 會找出作者 ID 或使用者名稱與當前 GitLab token 使用者相符、且帶有該標記的留言，直接更新它而不是再疊一則；如果找不到可辨識為自己的留言，就貼一則新的。設定 `MRI_INCREMENTAL_REVIEW=true` 時，每次未略過的執行都另發一則新 note，之後的 push 只審新增的 commit。
 
+貼出的審查留言最後可能多一行隱藏的 `<!-- mrinspect:findings v=1 <base64> -->`。payload 是 compact JSON `{"partial":<bool>,"findings":[...]}` 的 base64，每個 finding 帶有 `title`、`severity`、`rationale`、`file`、`line`、`endLine`、`category`、`suggestion`、`reportedBy`。這個區塊位於輸入淨化（sanitising）之外，內容是模型未經淨化的原始輸出，讀取端必須把它當成不受信任的資料。留言沒有這個區塊代表「結構化 findings 未知」，不是「零個 findings」：結構化 findings 無法取得、該行超過 262144 位元組、整則留言超過 900000 位元組、留言文字有未關閉的三個反引號 fence，以及錯誤留言，都不會寫入區塊。single 模式的 findings 來自模型附在回覆末尾的 JSON 區塊；multi 模式的 findings 來自合併後的各 lane 結果。
+
 ## 審查層一覽
 
 | 層 | Image | 貼出 | 需要 |
