@@ -9,6 +9,7 @@ import (
 
 	"mrinspect/internal/ai"
 	"mrinspect/internal/gitlab"
+	"mrinspect/internal/project"
 )
 
 type structuredFindingsProvider struct {
@@ -341,5 +342,175 @@ func TestStructuredFindings_RetryUsesAdoptedAttempt(t *testing.T) {
 	}
 	if provider.calls != 2 {
 		t.Errorf("Generate calls = %d, want 2", provider.calls)
+	}
+}
+
+// reflectScriptedProvider replays outcomes in order; an outcome with err set
+// makes that Generate call fail.
+type reflectScriptedProvider struct {
+	outcomes []reflectOutcome
+	calls    int
+}
+
+type reflectOutcome struct {
+	reply string
+	err   error
+}
+
+func (p *reflectScriptedProvider) Generate(_ context.Context, _ string, _ ai.GenerateOptions) (string, error) {
+	if p.calls >= len(p.outcomes) {
+		return "", errors.New("reflectScriptedProvider: unscripted Generate call")
+	}
+	o := p.outcomes[p.calls]
+	p.calls++
+	return o.reply, o.err
+}
+
+func (*reflectScriptedProvider) Name() string { return "reflect-scripted-fake" }
+
+// reflectFailingProjects reports an available projects directory whose profile
+// cannot be loaded, so reflection is skipped.
+type reflectFailingProjects struct{}
+
+func (reflectFailingProjects) IsAvailable() bool { return true }
+func (reflectFailingProjects) LoadProfile(string, string) (project.LoadedProject, error) {
+	return project.LoadedProject{}, errors.New("profile load failed")
+}
+
+// TestStructuredFindings_ReflectFollowsAdoptedText verifies REQ-03 / S-05.
+func TestStructuredFindings_ReflectFollowsAdoptedText(t *testing.T) {
+	ctx := context.Background()
+	mr := gitlab.MergeRequest{IID: 7, Title: "Structured findings"}
+	block := func(title, rationale string) string {
+		return `{"laneId":"single","findings":[{"title":"` + title + `","severity":"high","rationale":"` + rationale + `"}]}`
+	}
+	firstReply := singleTestReview("S05-FIRST-TEXT") + singleTestTail(block("first", "why"))
+	secondTail := singleTestTail(block("second", "why"))
+	// A revision that fails validation still carries a valid tail so that a
+	// wrong adoption of its findings would show up as the title `second`.
+	rejectedReply := singleTestReview("S05-REJECTED-TEXT") + secondTail
+	v := configurableValidator{validateReviewContent: func(content string) error {
+		if strings.Contains(content, "S05-REJECTED-TEXT") {
+			return errors.New("reject revision")
+		}
+		return nil
+	}}
+
+	cases := []struct {
+		name          string
+		second        reflectOutcome
+		projectsFail  bool
+		wantText      string // marker the adopted review text must carry
+		notText       string // marker the adopted review text must not carry
+		wantAvailable bool
+		wantTitle     string // "" when the row expects no findings title
+		wantCalls     int
+		wantNoWarn    bool
+	}{
+		{
+			name:          "validated, no separator",
+			second:        reflectOutcome{reply: "REVIEW VALIDATED"},
+			wantText:      "S05-FIRST-TEXT",
+			wantAvailable: true, wantTitle: "first", wantCalls: 2, wantNoWarn: true,
+		},
+		{
+			name:          "validated, followed by a valid tail",
+			second:        reflectOutcome{reply: "REVIEW VALIDATED" + secondTail},
+			wantText:      "S05-FIRST-TEXT",
+			wantAvailable: true, wantTitle: "first", wantCalls: 2,
+		},
+		{
+			name:          "valid revision with findings",
+			second:        reflectOutcome{reply: singleTestReview("S05-SECOND-TEXT") + secondTail},
+			wantText:      "S05-SECOND-TEXT",
+			notText:       "S05-FIRST-TEXT",
+			wantAvailable: true, wantTitle: "second", wantCalls: 2,
+		},
+		{
+			name:          "valid revision without separator",
+			second:        reflectOutcome{reply: singleTestReview("S05-SECOND-TEXT")},
+			wantText:      "S05-SECOND-TEXT",
+			notText:       "S05-FIRST-TEXT",
+			wantAvailable: false, wantCalls: 2,
+		},
+		{
+			name:          "rationale mentions REVIEW VALIDATED",
+			second:        reflectOutcome{reply: singleTestReview("S05-SECOND-TEXT") + singleTestTail(block("second", "REVIEW VALIDATED"))},
+			wantText:      "S05-SECOND-TEXT",
+			notText:       "S05-FIRST-TEXT",
+			wantAvailable: true, wantTitle: "second", wantCalls: 2,
+		},
+		{
+			name:          "revision fails ValidateReviewContent",
+			second:        reflectOutcome{reply: rejectedReply},
+			wantText:      "S05-FIRST-TEXT",
+			notText:       "S05-REJECTED-TEXT",
+			wantAvailable: true, wantTitle: "first", wantCalls: 2,
+		},
+		{
+			name:          "second call errors",
+			second:        reflectOutcome{err: errors.New("reflection provider unavailable")},
+			wantText:      "S05-FIRST-TEXT",
+			wantAvailable: true, wantTitle: "first", wantCalls: 2,
+		},
+		{
+			name:          "project load fails, no reflection",
+			second:        reflectOutcome{reply: singleTestReview("S05-SECOND-TEXT") + secondTail},
+			projectsFail:  true,
+			wantText:      "S05-FIRST-TEXT",
+			notText:       "S05-SECOND-TEXT",
+			wantAvailable: true, wantTitle: "first", wantCalls: 1,
+		},
+	}
+	if len(cases) != 8 {
+		t.Fatalf("case count = %d, want the 8 S-05 rows", len(cases))
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := newReviewerFixture(t, fakeComposer{prompt: "single prompt"})
+			provider := &reflectScriptedProvider{outcomes: []reflectOutcome{{reply: firstReply}, tc.second}}
+			r.ai = provider
+			r.validator = v
+			r.cfg.SelfReflection = true
+			if tc.projectsFail {
+				r.projects = reflectFailingProjects{}
+			}
+			logs := installInfoLogRecorder(t, r)
+
+			content, _, status, err := r.generateReviewForExplicitModeWithStatus(ctx, EvalModeReflect, "diff --git a/a.go b/a.go", nil, mr)
+			if err != nil {
+				t.Fatalf("generate reflect review: %v", err)
+			}
+
+			if !strings.Contains(content, tc.wantText) {
+				t.Errorf("adopted review text lacks %q: %q", tc.wantText, content)
+			}
+			if tc.notText != "" && strings.Contains(content, tc.notText) {
+				t.Errorf("adopted review text carries %q: %q", tc.notText, content)
+			}
+			if strings.Contains(content, findingsSeparator) {
+				t.Errorf("adopted review text still contains the findings separator: %q", content)
+			}
+			if status.findings.Available != tc.wantAvailable {
+				t.Errorf("findings available = %t, want %t", status.findings.Available, tc.wantAvailable)
+			}
+			switch {
+			case tc.wantTitle != "":
+				if len(status.findings.Findings) != 1 || status.findings.Findings[0].Title != tc.wantTitle {
+					t.Errorf("findings = %+v, want exactly one titled %q", status.findings.Findings, tc.wantTitle)
+				}
+			case len(status.findings.Findings) != 0:
+				t.Errorf("findings = %+v, want none when unavailable", status.findings.Findings)
+			}
+			if provider.calls != tc.wantCalls {
+				t.Errorf("Generate calls = %d, want %d", provider.calls, tc.wantCalls)
+			}
+			if tc.wantNoWarn {
+				if warns := unavailableWarns(t, logs()); len(warns) != 0 {
+					t.Errorf("got %d structured findings unavailable Warn(s), want none: %v", len(warns), warns)
+				}
+			}
+		})
 	}
 }

@@ -294,14 +294,16 @@ func (r *MRInspectReviewer) generateReviewForExplicitModeWithStatus(ctx context.
 		r.logFindingsUnavailable(findings)
 		return content, footerAggregation{enrichmentDegraded: r.enrichDegraded}, generationStatus{findings: findings}, err
 	case EvalModeReflect:
-		content, err := r.generateReview(ctx, codeDiff, mr)
+		content, findings, err := r.generateReviewWithFindings(ctx, codeDiff, mr)
 		footer := footerAggregation{enrichmentDegraded: r.enrichDegraded}
 		reflectApplied := false
 		reflectChanged := false
 		if err == nil {
-			content, reflectApplied, reflectChanged = r.selfReflectWithStatus(ctx, content)
+			content, findings, reflectApplied, reflectChanged = r.selfReflectWithFindings(ctx, content, findings)
 		}
+		r.logFindingsUnavailable(findings)
 		return content, footer, generationStatus{
+			findings:       findings,
 			reflectApplied: reflectApplied,
 			reflectChanged: reflectChanged,
 		}, err
@@ -599,35 +601,46 @@ func (r *MRInspectReviewer) selfReflect(ctx context.Context, review string) stri
 }
 
 func (r *MRInspectReviewer) selfReflectWithStatus(ctx context.Context, review string) (string, bool, bool) {
+	adopted, _, applied, changed := r.selfReflectWithFindings(ctx, review, FindingsResult{})
+	return adopted, applied, changed
+}
+
+// selfReflectWithFindings runs self-reflection and returns the adopted review
+// text with the findings that belong to it: first when the original review is
+// kept, the revision's split findings when the revision is adopted. It does not
+// log the findings-unavailable Warn; the caller does so once on the final result.
+func (r *MRInspectReviewer) selfReflectWithFindings(ctx context.Context, review string, first FindingsResult) (string, FindingsResult, bool, bool) {
 	loadedProject, err := r.loadServiceProject()
 	if err != nil {
-		return review, false, false
+		return review, first, false, false
 	}
 	reflectPrompt := r.prompt.ComposeSelfReflectionPrompt(loadedProject, review)
 	r.logSelfReflectPromptBreakdown(review, reflectPrompt)
 	result, err := r.callAI(ctx, reflectPrompt+singleFindingsContract)
 	if err != nil {
 		r.log.Warn("self-reflection failed", "error", err)
-		return review, false, false
+		return review, first, false, false
 	}
-	if strings.Contains(result, "REVIEW VALIDATED") {
+	reviewText, revised, reason := splitSingleReply(result)
+	revised.reason = reason
+	if strings.Contains(reviewText, "REVIEW VALIDATED") {
 		r.log.Info("self-reflection: review validated")
-		return review, true, false
+		return review, first, true, false
 	}
 
 	// Never adopt a reflection result that has not been re-validated: a
 	// garbage reflection would otherwise silently replace a valid review.
 	// Validate the cleaned reflection output before adopting it.
 	dumpsEnabled := r.cfg.ReviewDumpEnabled
-	cleaned := r.cleanResponse(result)
+	cleaned := r.cleanResponse(reviewText)
 	if err := r.validator.ValidateReviewContent(cleaned); err != nil {
 		r.log.Warn("self-reflection produced an invalid review; keeping original", "error", err.Error())
 		r.dumpForensics(dumpsEnabled, "Response", "self-reflection", result)
-		return review, false, false
+		return review, first, false, false
 	}
 
 	r.log.Info("self-reflection: review updated")
-	return cleaned, true, cleaned != review
+	return cleaned, revised, true, cleaned != review
 }
 
 func (r *MRInspectReviewer) postReview(ctx context.Context, content string) error {

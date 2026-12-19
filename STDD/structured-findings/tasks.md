@@ -24,7 +24,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`；既有 `go test ./internal/reviewer/ -count=1` 全綠。
 - Verification command: `go test ./internal/reviewer/ -run 'TestStructuredFindings_SingleParsesAndStrips|TestStructuredFindings_SingleKeepsFullTextWhenNotSplit|TestStructuredFindings_RetryUsesAdoptedAttempt' -count=1 -v`
 
-## T3 `[ ]` `S-05` [MODIFY] reflect 的 findings 跟著採用的審查文字
+## T3 `[x]` `S-05` [MODIFY] reflect 的 findings 跟著採用的審查文字
 
 - 檔案：`internal/reviewer/reviewer.go`（NEW `selfReflectWithFindings`；`selfReflectWithStatus` :573 改為包裝；`generateReviewForExplicitModeWithStatus` :289 的 reflect 分支，在 reflection 結束之後呼叫一次 `logFindingsUnavailable`）、`internal/reviewer/structured_findings_test.go`
 - RED：`TestStructuredFindings_ReflectFollowsAdoptedText`（REQ-03 / S-05），表格驅動，列與 spec「reflect 的 findings 來源」8 列一一對應：採用的審查文字、findings 結果、`Generate` 次數；第一列另斷言 log 沒有 `structured findings unavailable`。
