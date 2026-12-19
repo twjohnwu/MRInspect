@@ -33,7 +33,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`。
 - Verification command: `go test ./internal/reviewer/ -run 'TestStructuredFindings_ReflectFollowsAdoptedText|TestRun_SelfReflectionOnlyInSingleMode|TestSelfReflect_InvalidReflectionKeepsOriginal' -count=1 -v`
 
-## T4 `[ ]` `S-06` [MODIFY] 三種模式都回傳 findings
+## T4 `[x]` `S-06` [MODIFY] 三種模式都回傳 findings
 
 - 檔案：`internal/reviewer/multilane.go`（`generateMultiReview` :14 多回傳 `FindingsResult`；eviction-fail 分支 :73-79；`generateSingleDegradation` :84，結尾呼叫 `logFindingsUnavailable`）、`internal/reviewer/reviewer.go`（`generateReviewForExplicitModeWithStatus` :289 的 multi 分支 :307）、`internal/reviewer/eval.go`（`EvalOutcome` :28、`RunForEval` :39）、`internal/reviewer/structured_findings_test.go`
 - RED：`TestStructuredFindings_AllModesReturnFindings`（REQ-04 / S-06）：single、reflect 各 1 個 finding；multi 2 個且順序與 `ReviewText` 表格列相同；兩個 lane 都零 finding → `available=true`、長度 0 的非 nil slice；一個 lane 失敗 → `partial=true`、1 個 finding；兩個 lane 都失敗 → `available=false` 且 `RunForEval` 回 error；`RAGOnNormativeEviction=fail` 且有必要內容被擠掉 → `available=false`；lanes 設定無法載入而降級 → 等於 single 回覆的 findings。stub：`EvalOutcome.Findings` 欄位先加上、不填值。

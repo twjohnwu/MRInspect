@@ -4,12 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"mrinspect/internal/ai"
 	"mrinspect/internal/gitlab"
 	"mrinspect/internal/project"
+	"mrinspect/internal/rag"
+	"mrinspect/internal/rag/resources"
+	"mrinspect/internal/testfake"
 )
 
 type structuredFindingsProvider struct {
@@ -513,4 +519,310 @@ func TestStructuredFindings_ReflectFollowsAdoptedText(t *testing.T) {
 			}
 		})
 	}
+}
+
+// allModesProvider answers lane prompts by lane ID (laneErrors first, then
+// laneReplies) and everything else as a single-shaped review with one finding.
+type allModesProvider struct {
+	mu          sync.Mutex
+	prompts     []string
+	laneReplies map[string]string
+	laneErrors  map[string]error
+	laneCalls   int
+}
+
+func (p *allModesProvider) Generate(_ context.Context, prompt string, _ ai.GenerateOptions) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.prompts = append(p.prompts, prompt)
+	if strings.Contains(prompt, laneTemplatePrefix) {
+		p.laneCalls++
+		for id, err := range p.laneErrors {
+			if strings.Contains(prompt, laneTemplatePrefix+id) {
+				return "", err
+			}
+		}
+		for id, reply := range p.laneReplies {
+			if strings.Contains(prompt, laneTemplatePrefix+id) {
+				return reply, nil
+			}
+		}
+		return "", errors.New("allModesProvider: unscripted lane prompt")
+	}
+	if strings.HasPrefix(prompt, "reflection") {
+		return "REVIEW VALIDATED", nil
+	}
+	block := `{"laneId":"single","findings":[{"title":"single-finding","severity":"high","rationale":"why"}]}`
+	return singleTestReview("S06-SINGLE-TEXT") + singleTestTail(block), nil
+}
+
+func (*allModesProvider) Name() string { return "all-modes-fake" }
+
+func (p *allModesProvider) counts() (total, lanes int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.prompts), p.laneCalls
+}
+
+// allModesLaneReply is one lane response carrying one finding per title; each
+// call site passes distinct file/category so the merge keeps them apart.
+func allModesLaneReply(laneID, title, file, category string) string {
+	return `{"laneId":"` + laneID + `","findings":[{"title":"` + title + `","severity":"low","rationale":"why",` +
+		`"file":"` + file + `","category":"` + category + `"}]}`
+}
+
+// TestStructuredFindings_AllModesReturnFindings verifies REQ-04 / S-06.
+func TestStructuredFindings_AllModesReturnFindings(t *testing.T) {
+	ctx := context.Background()
+	input := EvalInput{Diff: "diff --git a/a.go b/a.go", Title: "Structured findings"}
+	twoLanes := []laneFixture{
+		{id: "spec-conformance", enabled: true},
+		{id: "code-diff", enabled: true},
+	}
+	specReply := allModesLaneReply("spec-conformance", "spec-finding", "a.go", "spec")
+	codeReply := allModesLaneReply("code-diff", "code-finding", "b.go", "style")
+
+	newMulti := func(t *testing.T, root string, provider *allModesProvider) *MRInspectReviewer {
+		t.Helper()
+		r, _ := newReviewerFixture(t, fakeComposer{prompt: "single prompt"})
+		r.ai = provider
+		r.SetMultiLaneReviewPath(MultiLaneReviewPath{RepoRoot: root, ModelLimits: reviewerModelLimits()})
+		return r
+	}
+	titles := func(res FindingsResult) []string {
+		out := make([]string, 0, len(res.Findings))
+		for _, f := range res.Findings {
+			out = append(out, f.Title)
+		}
+		return out
+	}
+
+	t.Run("single", func(t *testing.T) {
+		provider := &allModesProvider{}
+		r, _ := newReviewerFixture(t, fakeComposer{prompt: "single prompt"})
+		r.ai = provider
+
+		outcome, err := r.RunForEval(ctx, EvalModeSingle, input)
+		if err != nil {
+			t.Fatalf("RunForEval single: %v", err)
+		}
+		if total, _ := provider.counts(); total != 1 {
+			t.Errorf("Generate calls = %d, want 1", total)
+		}
+		if !strings.Contains(outcome.ReviewText, "S06-SINGLE-TEXT") {
+			t.Errorf("ReviewText lost the single review text: %q", outcome.ReviewText)
+		}
+		if !outcome.Findings.Available || outcome.Findings.Partial {
+			t.Errorf("findings available=%t partial=%t, want true/false", outcome.Findings.Available, outcome.Findings.Partial)
+		}
+		if got := titles(outcome.Findings); len(got) != 1 || got[0] != "single-finding" {
+			t.Errorf("finding titles = %v, want [single-finding]", got)
+		}
+	})
+
+	t.Run("reflect", func(t *testing.T) {
+		provider := &allModesProvider{}
+		r, _ := newReviewerFixture(t, fakeComposer{prompt: "single prompt"})
+		r.ai = provider
+
+		outcome, err := r.RunForEval(ctx, EvalModeReflect, input)
+		if err != nil {
+			t.Fatalf("RunForEval reflect: %v", err)
+		}
+		if total, _ := provider.counts(); total != 2 {
+			t.Errorf("Generate calls = %d, want 2 including reflection", total)
+		}
+		if !outcome.Findings.Available || outcome.Findings.Partial {
+			t.Errorf("findings available=%t partial=%t, want true/false", outcome.Findings.Available, outcome.Findings.Partial)
+		}
+		if got := titles(outcome.Findings); len(got) != 1 || got[0] != "single-finding" {
+			t.Errorf("finding titles = %v, want [single-finding]", got)
+		}
+	})
+
+	t.Run("multi two findings in table order", func(t *testing.T) {
+		provider := &allModesProvider{laneReplies: map[string]string{"spec-conformance": specReply, "code-diff": codeReply}}
+		r := newMulti(t, writeLaneFixture(t, twoLanes), provider)
+
+		outcome, err := r.RunForEval(ctx, EvalModeMulti, input)
+		if err != nil {
+			t.Fatalf("RunForEval multi: %v", err)
+		}
+		if _, lanes := provider.counts(); lanes != 2 {
+			t.Errorf("lane Generate calls = %d, want 2", lanes)
+		}
+		if !outcome.Findings.Available || outcome.Findings.Partial {
+			t.Errorf("findings available=%t partial=%t, want true/false", outcome.Findings.Available, outcome.Findings.Partial)
+		}
+		got := titles(outcome.Findings)
+		if len(got) != 2 {
+			t.Fatalf("finding titles = %v, want 2 findings", got)
+		}
+		rowOf := func(title string) int { return strings.Index(outcome.ReviewText, "| "+title+" |") }
+		first, second := rowOf(got[0]), rowOf(got[1])
+		if first < 0 || second < 0 {
+			t.Fatalf("ReviewText table lacks a row for %v: %q", got, outcome.ReviewText)
+		}
+		if first >= second {
+			t.Errorf("findings order %v does not match table row order (rows at %d, %d)", got, first, second)
+		}
+	})
+
+	t.Run("multi zero findings from both lanes", func(t *testing.T) {
+		provider := &allModesProvider{laneReplies: map[string]string{
+			"spec-conformance": `{"laneId":"spec-conformance","findings":[]}`,
+			"code-diff":        `{"laneId":"code-diff","findings":[]}`,
+		}}
+		r := newMulti(t, writeLaneFixture(t, twoLanes), provider)
+
+		outcome, err := r.RunForEval(ctx, EvalModeMulti, input)
+		if err != nil {
+			t.Fatalf("RunForEval multi: %v", err)
+		}
+		if _, lanes := provider.counts(); lanes != 2 {
+			t.Errorf("lane Generate calls = %d, want 2", lanes)
+		}
+		if !outcome.Findings.Available {
+			t.Errorf("findings available = false, want true")
+		}
+		if outcome.Findings.Findings == nil {
+			t.Errorf("findings list is nil, want a non-nil empty slice")
+		}
+		if len(outcome.Findings.Findings) != 0 {
+			t.Errorf("findings = %+v, want none", outcome.Findings.Findings)
+		}
+	})
+
+	t.Run("multi one lane fails", func(t *testing.T) {
+		provider := &allModesProvider{
+			laneReplies: map[string]string{"spec-conformance": specReply},
+			laneErrors:  map[string]error{"code-diff": errors.New("code diff provider unavailable")},
+		}
+		r := newMulti(t, writeLaneFixture(t, twoLanes), provider)
+
+		outcome, err := r.RunForEval(ctx, EvalModeMulti, input)
+		if err != nil {
+			t.Fatalf("RunForEval multi: %v", err)
+		}
+		if _, lanes := provider.counts(); lanes != 2 {
+			t.Errorf("lane Generate calls = %d, want 2", lanes)
+		}
+		if !strings.Contains(outcome.ReviewText, "code diff provider unavailable") {
+			t.Errorf("ReviewText does not name the failed lane: %q", outcome.ReviewText)
+		}
+		if !outcome.Findings.Available || !outcome.Findings.Partial {
+			t.Errorf("findings available=%t partial=%t, want true/true", outcome.Findings.Available, outcome.Findings.Partial)
+		}
+		if got := titles(outcome.Findings); len(got) != 1 || got[0] != "spec-finding" {
+			t.Errorf("finding titles = %v, want [spec-finding]", got)
+		}
+	})
+
+	t.Run("multi both lanes fail", func(t *testing.T) {
+		provider := &allModesProvider{laneErrors: map[string]error{
+			"spec-conformance": errors.New("spec provider unavailable"),
+			"code-diff":        errors.New("code diff provider unavailable"),
+		}}
+		r := newMulti(t, writeLaneFixture(t, twoLanes), provider)
+
+		outcome, err := r.RunForEval(ctx, EvalModeMulti, input)
+		if err == nil {
+			t.Errorf("RunForEval error = nil, want the all-lanes-failed error")
+		}
+		if _, lanes := provider.counts(); lanes != 2 {
+			t.Errorf("lane Generate calls = %d, want 2", lanes)
+		}
+		if outcome.Findings.Available {
+			t.Errorf("findings available = true, want false")
+		}
+	})
+
+	t.Run("multi normative eviction under fail policy", func(t *testing.T) {
+		root := writeLaneFixture(t, []laneFixture{
+			{id: "spec-conformance", enabled: true},
+			{id: "normative-standards", enabled: true},
+			{id: "code-diff", enabled: true},
+		})
+		lanesPath := filepath.Join(root, "projects", "lanes.yaml")
+		lanesYAML, err := os.ReadFile(lanesPath)
+		if err != nil {
+			t.Fatalf("read lanes fixture: %v", err)
+		}
+		lanesYAML = []byte(strings.Replace(string(lanesYAML),
+			"id: normative-standards\n    enabled: true\n",
+			"id: normative-standards\n    enabled: true\n    model: normative-tiny\n", 1))
+		lanesYAML = []byte(strings.Replace(string(lanesYAML),
+			"intent: review normative-standards\n    resources:\n      sets: []\n",
+			"intent: review normative-standards\n    resources:\n      sets: [binding-standards]\n", 1))
+		if err := os.WriteFile(lanesPath, lanesYAML, 0o644); err != nil {
+			t.Fatalf("write lanes fixture: %v", err)
+		}
+		resourcesYAML := []byte("sets:\n  - name: binding-standards\n    mode: full\n    paths: []\n")
+		if err := os.WriteFile(filepath.Join(root, "projects", "resources.yaml"), resourcesYAML, 0o644); err != nil {
+			t.Fatalf("write resources fixture: %v", err)
+		}
+		resourceRegistry, err := resources.Load(root, "")
+		if err != nil {
+			t.Fatalf("load resources fixture: %v", err)
+		}
+
+		t.Setenv("MRI_PROMPT_BUDGET_FACTOR", "1")
+		provider := &allModesProvider{laneReplies: map[string]string{
+			"spec-conformance":    specReply,
+			"normative-standards": allModesLaneReply("normative-standards", "normative-finding", "c.go", "normative"),
+			"code-diff":           codeReply,
+		}}
+		r, _ := newReviewerFixture(t, fakeComposer{prompt: "single prompt"})
+		r.cfg.RAGOnNormativeEviction = "fail"
+		r.ai = provider
+		fullLoader := &testfake.FakeFullLoader{DefaultResponse: testfake.FullLoaderResponse{
+			Result: rag.FullResult{Docs: []rag.FullDoc{{
+				Source:      "binding-standards",
+				ResourceSet: "binding-standards",
+				Bytes:       []byte(strings.Repeat("OVERSIZED-BINDING-STANDARD-", 4_000)),
+			}}},
+		}}
+		r.SetMultiLaneReviewPath(MultiLaneReviewPath{
+			RepoRoot:         root,
+			ResourceRegistry: resourceRegistry,
+			FullLoader:       fullLoader,
+			ModelLimits:      map[string]int{"gemini-test": 1_000_000, "normative-tiny": 4_000},
+		})
+
+		outcome, _ := r.RunForEval(ctx, EvalModeMulti, input)
+		// Guard: the eviction path really ran, so the absence below is not vacuous.
+		if !strings.Contains(outcome.ReviewText, "normative section evicted") {
+			t.Fatalf("ReviewText does not show the normative eviction failure: %q", outcome.ReviewText)
+		}
+		if outcome.Findings.Available {
+			t.Errorf("findings available = true, want false when required content was evicted")
+		}
+	})
+
+	t.Run("multi degrades to single on unloadable lanes config", func(t *testing.T) {
+		root := writeLaneFixture(t, twoLanes)
+		if err := os.WriteFile(filepath.Join(root, "projects", "lanes.yaml"), []byte("lanes: [\n"), 0o644); err != nil {
+			t.Fatalf("write broken lanes.yaml: %v", err)
+		}
+		provider := &allModesProvider{}
+		r := newMulti(t, root, provider)
+
+		outcome, err := r.RunForEval(ctx, EvalModeMulti, input)
+		if err != nil {
+			t.Fatalf("RunForEval multi: %v", err)
+		}
+		// Guard: the degradation path ran and only the single review was called.
+		if total, lanes := provider.counts(); total != 1 || lanes != 0 {
+			t.Errorf("Generate calls total=%d lane=%d, want 1/0", total, lanes)
+		}
+		if !outcome.Degraded || !strings.Contains(outcome.ReviewText, "S06-SINGLE-TEXT") {
+			t.Fatalf("outcome did not degrade to the single review: degraded=%t text=%q", outcome.Degraded, outcome.ReviewText)
+		}
+		if !outcome.Findings.Available || outcome.Findings.Partial {
+			t.Errorf("findings available=%t partial=%t, want true/false", outcome.Findings.Available, outcome.Findings.Partial)
+		}
+		if got := titles(outcome.Findings); len(got) != 1 || got[0] != "single-finding" {
+			t.Errorf("finding titles = %v, want the single reply's [single-finding]", got)
+		}
+	})
 }

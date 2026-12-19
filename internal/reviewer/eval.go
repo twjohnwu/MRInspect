@@ -31,6 +31,7 @@ type EvalOutcome struct {
 	ReflectChanged bool
 	Degraded       bool
 	Mode           EvalMode
+	Findings       FindingsResult
 }
 
 // RunForEval generates an offline review from caller-owned MR data. It bypasses
@@ -51,6 +52,7 @@ func (r *MRInspectReviewer) RunForEval(ctx context.Context, mode EvalMode, input
 		ReflectChanged: status.reflectChanged,
 		Degraded:       footer.degradedToSingle,
 		Mode:           mode,
+		Findings:       status.findings,
 	}
 	if err != nil {
 		return outcome, err

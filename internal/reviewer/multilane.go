@@ -11,10 +11,10 @@ import (
 	"mrinspect/internal/rag"
 )
 
-func (r *MRInspectReviewer) generateMultiReview(ctx context.Context, codeDiff string, changes []gitlab.Change, mr gitlab.MergeRequest) (string, footerAggregation, *lane.FanoutResult, error) {
+func (r *MRInspectReviewer) generateMultiReview(ctx context.Context, codeDiff string, changes []gitlab.Change, mr gitlab.MergeRequest) (string, footerAggregation, *lane.FanoutResult, FindingsResult, error) {
 	loadedProject, err := r.loadServiceProject()
 	if err != nil {
-		return "", footerAggregation{}, nil, fmt.Errorf("multi-lane project load failed: %w", err)
+		return "", footerAggregation{}, nil, FindingsResult{}, fmt.Errorf("multi-lane project load failed: %w", err)
 	}
 
 	registry, err := lane.Load(r.multi.RepoRoot, loadedProject.SystemDirectory)
@@ -25,12 +25,12 @@ func (r *MRInspectReviewer) generateMultiReview(ctx context.Context, codeDiff st
 		}
 		// A/S-64 forbids silently replacing a failed prompt composition with a
 		// legacy template. This is a separate, named configuration-level fallback.
-		content, footer, err := r.generateSingleDegradation(ctx, codeDiff, mr, reason)
-		return content, footer, nil, err
+		content, footer, findings, err := r.generateSingleDegradation(ctx, codeDiff, mr, reason)
+		return content, footer, nil, findings, err
 	}
 	if !hasEnabledLane(registry.Lanes) {
-		content, footer, err := r.generateSingleDegradation(ctx, codeDiff, mr, "no runnable lane; degraded to single review mode")
-		return content, footer, nil, err
+		content, footer, findings, err := r.generateSingleDegradation(ctx, codeDiff, mr, "no runnable lane; degraded to single review mode")
+		return content, footer, nil, findings, err
 	}
 
 	r.retrieveReviewRAG(ctx, codeDiff)
@@ -62,7 +62,7 @@ func (r *MRInspectReviewer) generateMultiReview(ctx context.Context, codeDiff st
 	}
 	result, err := fanout(ctx, input)
 	if err != nil {
-		return "", footerAggregation{}, nil, fmt.Errorf("multi-lane fan-out failed: %w", err)
+		return "", footerAggregation{}, nil, FindingsResult{}, fmt.Errorf("multi-lane fan-out failed: %w", err)
 	}
 	r.logMultiLanePromptBreakdowns(result.LaneResults)
 
@@ -70,26 +70,38 @@ func (r *MRInspectReviewer) generateMultiReview(ctx context.Context, codeDiff st
 	footer := aggregateLaneFooter(result.LaneResults)
 	footer = mergeLaneDegradations(footer, result.LaneResults, selectorDegraded)
 	footer.laneFailures = len(result.Failures)
+	// Capture the merged findings before the eviction branch clears them for
+	// rendering. A nil merge result becomes a non-nil empty slice.
+	findings := FindingsResult{
+		Findings:  renderInput.Findings,
+		Available: len(result.LaneResults) > 0,
+		Partial:   len(result.Failures) > 0,
+	}
+	if findings.Findings == nil {
+		findings.Findings = []lane.MergedFinding{}
+	}
 	if r.cfg.RAGOnNormativeEviction == "fail" {
 		if failure, ok := normativeEvictionFailure(result.Failures); ok {
 			renderInput.Findings = nil
 			renderInput.FailedLanes = []lane.LaneFailure{failure}
-			return lane.Render(renderInput), footer, &result, nil
+			return lane.Render(renderInput), footer, &result, FindingsResult{}, nil
 		}
 	}
 
-	return lane.Render(renderInput), footer, &result, nil
+	return lane.Render(renderInput), footer, &result, findings, nil
 }
 
-func (r *MRInspectReviewer) generateSingleDegradation(ctx context.Context, codeDiff string, mr gitlab.MergeRequest, reason string) (string, footerAggregation, error) {
-	content, err := r.generateReview(ctx, codeDiff, mr)
+func (r *MRInspectReviewer) generateSingleDegradation(ctx context.Context, codeDiff string, mr gitlab.MergeRequest, reason string) (string, footerAggregation, FindingsResult, error) {
+	content, findings, err := r.generateReviewWithFindings(ctx, codeDiff, mr)
 	if err != nil {
-		return "", footerAggregation{}, err
+		r.logFindingsUnavailable(findings)
+		return "", footerAggregation{}, findings, err
 	}
 	if r.cfg.SelfReflection {
-		content = r.selfReflect(ctx, content)
+		content, findings, _, _ = r.selfReflectWithFindings(ctx, content, findings)
 	}
-	return content + "\n\n> MRInspect degradation: " + reason, footerAggregation{degradedToSingle: true, enrichmentDegraded: r.enrichDegraded}, nil
+	r.logFindingsUnavailable(findings)
+	return content + "\n\n> MRInspect degradation: " + reason, footerAggregation{degradedToSingle: true, enrichmentDegraded: r.enrichDegraded}, findings, nil
 }
 
 func hasEnabledLane(lanes []lane.Lane) bool {

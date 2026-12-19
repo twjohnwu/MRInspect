@@ -308,8 +308,8 @@ func (r *MRInspectReviewer) generateReviewForExplicitModeWithStatus(ctx context.
 			reflectChanged: reflectChanged,
 		}, err
 	case EvalModeMulti:
-		content, footer, fanout, err := r.generateMultiReview(ctx, codeDiff, changes, mr)
-		return content, footer, generationStatus{multiFanout: fanout}, err
+		content, footer, fanout, findings, err := r.generateMultiReview(ctx, codeDiff, changes, mr)
+		return content, footer, generationStatus{multiFanout: fanout, findings: findings}, err
 	default:
 		return "", footerAggregation{}, generationStatus{}, fmt.Errorf("unsupported eval mode %q", mode)
 	}
