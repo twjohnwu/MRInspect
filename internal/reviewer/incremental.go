@@ -259,7 +259,7 @@ func cleanPath(p string) string {
 // postIncrementalNote always posts a new note (never UpdateNote) carrying
 // the marker, the state line when the run is clean, and a mode header.
 // Dirty sources are all collected before this point (assessRun).
-func (r *MRInspectReviewer) postIncrementalNote(ctx context.Context, plan *incrementalRun, content, footer string) error {
+func (r *MRInspectReviewer) postIncrementalNote(ctx context.Context, plan *incrementalRun, content, footer string, res FindingsResult) error {
 	var b strings.Builder
 	b.WriteString(ReviewNoteMarker + "\n")
 	if len(plan.dirty) == 0 {
@@ -271,7 +271,7 @@ func (r *MRInspectReviewer) postIncrementalNote(ctx context.Context, plan *incre
 		b.WriteString("Full review at " + shortSHA(plan.head))
 	}
 	b.WriteString("\n\n" + r.validator.SanitizeInput(content+footer))
-	if _, err := r.gitlab.PostNote(ctx, r.projectID, r.mrIID, b.String()); err != nil {
+	if _, err := r.gitlab.PostNote(ctx, r.projectID, r.mrIID, r.withFindingsBlock(b.String(), res)); err != nil {
 		return fmt.Errorf("postReview: %w", err)
 	}
 	return nil

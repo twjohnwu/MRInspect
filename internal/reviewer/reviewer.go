@@ -243,7 +243,7 @@ func (r *MRInspectReviewer) Run(ctx context.Context) {
 	}
 
 	stage = "generateReview"
-	reviewContent, footer, _, err := r.generateReviewForMode(ctx, fetched.diff, fetched.changes, mr)
+	reviewContent, footer, status, err := r.generateReviewForMode(ctx, fetched.diff, fetched.changes, mr)
 	if err != nil {
 		finalErr = err
 		r.postErrorComment(ctx, err, stage)
@@ -255,9 +255,9 @@ func (r *MRInspectReviewer) Run(ctx context.Context) {
 	postFooter := r.ragFooterWithAggregation(footer)
 	if plan != nil {
 		plan.assessRun(r, fetched, footer)
-		err = r.postIncrementalNote(ctx, plan, reviewContent, postFooter)
+		err = r.postIncrementalNote(ctx, plan, reviewContent, postFooter, status.findings)
 	} else {
-		err = r.postReviewWithFooter(ctx, reviewContent, postFooter)
+		err = r.postReviewWithFindings(ctx, reviewContent, postFooter, status.findings)
 	}
 	if err != nil {
 		finalErr = err
@@ -648,9 +648,24 @@ func (r *MRInspectReviewer) postReview(ctx context.Context, content string) erro
 }
 
 func (r *MRInspectReviewer) postReviewWithFooter(ctx context.Context, content, footer string) error {
+	return r.postReviewWithFindings(ctx, content, footer, FindingsResult{})
+}
+
+// withFindingsBlock appends the findings block to body and logs a Warn when the
+// block is left out; the note is then posted without it.
+func (r *MRInspectReviewer) withFindingsBlock(body string, res FindingsResult) string {
+	out, reason, blockBytes, bodyBytes := appendFindingsBlock(body, res)
+	if reason != "" {
+		r.log.Warn("findings block omitted", "reason", reason, "block_bytes", blockBytes, "body_bytes", bodyBytes)
+	}
+	return out
+}
+
+// postReviewWithFindings posts the review note carrying the findings block.
+func (r *MRInspectReviewer) postReviewWithFindings(ctx context.Context, content, footer string, res FindingsResult) error {
 	// Preserve the existing content/footer sanitization byte-for-byte, then add
 	// the stable HTML marker so the sanitizer cannot escape it.
-	safe := ReviewNoteMarker + "\n" + r.validator.SanitizeInput(content+footer)
+	safe := r.withFindingsBlock(ReviewNoteMarker+"\n"+r.validator.SanitizeInput(content+footer), res)
 	currentUser, currentErr := r.gitlab.CurrentUser(ctx)
 	if currentErr != nil {
 		r.log.Warn("failed to get current GitLab user; falling back to PostNote", "error", currentErr)

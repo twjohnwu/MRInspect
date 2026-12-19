@@ -51,7 +51,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`。
 - Verification command: `go test ./internal/evalrun/ -count=1 -v`
 
-## T6 `[ ]` `S-08,S-09,S-10` [MODIFY] note 最後一行的 findings 區塊
+## T6 `[x]` `S-08,S-09,S-10` [MODIFY] note 最後一行的 findings 區塊
 
 - 檔案：`internal/reviewer/findings_block.go`（NEW：`blockFinding`、`encodeFindingsBlock`、`appendFindingsBlock`，判定順序見 design-be.md）、`internal/reviewer/reviewer.go`（NEW `postReviewWithFindings`；`postReviewWithFooter` :609 改為包裝；`Run` :257、:259）、`internal/reviewer/incremental.go`（`postIncrementalNote` :262 加參數）、`internal/reviewer/findings_block_test.go`（NEW）
 - RED：`TestFindingsBlock_AppendedOnUpsertPath`（REQ-05 / S-08）、`TestFindingsBlock_IncrementalLayout`（REQ-05 / S-09，第二次執行用全新的 fake）、`TestFindingsBlock_Omitted`（REQ-05 / S-10，表格驅動五列 (a)–(e)，每列獨立的 fake；列 (d) 要讓 `ShouldPost` 為真）。stub：`appendFindingsBlock` 先原樣回傳 body。
