@@ -72,6 +72,22 @@ language: zh-TW
 - 逐一執行，全機同時只跑一個：`make build`、`make test`、`make lint-lane-ids`、`make lint`、`make vuln`。任何一個不過就停下回報。
 - Verification command: `make build && make test && make lint-lane-ids && make lint && make vuln`
 
+## T9 `[ ]` `S-03` [MODIFY] 模型開始寫 JSON 區塊後不貼尾段
+
+- 檔案：`internal/reviewer/findings.go`（`splitSingleReply` 多回傳尾段是否被丟棄）、`internal/reviewer/reviewer.go`（`logFindingsUnavailable` 加 `tail_dropped` 欄位，與傳遞該值所需的最小改動）、`internal/reviewer/structured_findings_test.go`
+- RED：改寫 `TestStructuredFindings_SingleKeepsFullTextWhenNotSplit`（REQ-02 / S-03），表格驅動，列與 spec「single 回覆的處理」中 Scenario 為 S-03 的 10 列一一對應；每列斷言貼出的 body、`reason`、`tail_dropped`，以及記號字串不出現在 log。同一檔另加切分邏輯的直接測試：CRLF 輸入、fenced block 內容超過 `lane.DefaultMaxResponseBytes`（`parse_failed`）、缺 `laneId`（`parse_failed`）。
+- GREEN：`splitSingleReply` 依 spec REQ-02 決定審查文字；既有測試不需修改即仍綠（`TestStructuredFindings_SingleKeepsFullTextWhenNotSplit` 除外）。
+- REFACTOR：SOLID＋DRY 檢查。
+- Spec re-check：`/stdd-lint`；既有 `go test ./internal/reviewer/ -count=1` 全綠。
+- Verification command: `go test ./internal/reviewer/ -run 'TestStructuredFindings' -count=1 -v`
+
+## T10 `[ ]` [INFRA] 補 findings 區塊在 multi 與更新路徑的測試
+
+- 原因：只加測試、不改行為，沒有對應的新 scenario；審查指出 S-08 到 S-10 只涵蓋 single 模式新建 note。
+- 檔案：`internal/reviewer/findings_block_test.go`
+- 內容：新增 `TestFindingsBlock_MultiPartialOnUpdatePath`：multi 模式、一個 lane 失敗、fake GitLab 已有一則 bot note；斷言 `UpdateNote` 被呼叫 1 次、`PostNote` 0 次，更新後的 body 最後一行是 findings 區塊，解開得 `partial=true`，每個 finding 的 `reportedBy` 是非空陣列。測試若直接通過即完成；若失敗，停下回報，不改正式程式。
+- Verification command: `go test ./internal/reviewer/ -run 'TestFindingsBlock' -count=1 -v`
+
 ## Manual verification checklist
 
 - [ ] `S-11` [MANUAL] 真實模型下的 JSON 產出率與一致性：本 change 之前與之後各跑一次 `./bin/mrinspect eval --fixtures eval/fixtures --modes single,reflect --report /tmp/sf-eval.md`，依 spec S-11 記錄 8 次執行的 `available`、`reason`、`count` 與表格列數是否相同。
@@ -89,12 +105,14 @@ flowchart LR
     T5 --> T7
     T6 --> T7
     T7 --> T8
+    T8 --> T9
+    T9 --> T10
 ```
 
 ## Requirements Checklist（引 spec 尾節，approval 時逐項對）
 
 - [ ] S-01 → T1
-- [ ] S-02、S-03、S-04 → T2
+- [ ] S-02、S-03、S-04 → T2；S-03 的核准後修訂 → T9
 - [ ] S-05 → T3
 - [ ] S-06 → T4
 - [ ] S-07 → T5

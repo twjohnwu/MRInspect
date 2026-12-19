@@ -68,7 +68,7 @@ After the complete markdown review above, append a machine-readable copy of the 
 3. 中間內容去掉前後空白後：長度超過 `lane.DefaultMaxResponseBytes` → `parse_failed`；不以 `{` 開頭或 `json.Valid` 為假 → `invalid_json`。
 4. 把同一段去掉前後空白的內容交給 `lane.Parse`，上限用 `lane.ParseLimits{lane.DefaultMaxResponseBytes, lane.DefaultMaxFindings, lane.DefaultMaxJSONDepth, lane.DefaultMaxFieldChars}`（以實際的匯出常數名為準）；回傳 error 或 `LaneID != "single"` → `parse_failed`。
 
-全部成立時：審查文字是分隔行之前的內容去掉結尾空白；每個 `lane.Finding` 包成 `lane.MergedFinding{Finding: f, ReportedBy: []string{"single"}}`；`Findings` 是非 nil slice。任一不成立時：審查文字是完整的原始回覆，`Available=false`。
+全部成立時：審查文字是分隔行之前的內容去掉結尾空白；每個 `lane.Finding` 包成 `lane.MergedFinding{Finding: f, ReportedBy: []string{"single"}}`；`Findings` 是非 nil slice。任一不成立時 `Available=false`；審查文字的決定方式：分隔行恰一行，且其後的內容去掉前後空白後是空的、或第一行去掉行尾空白後等於三個反引號或三個反引號接 `json` 時，審查文字是分隔行之前的內容去掉結尾空白（尾段不貼）；其餘是完整的原始回覆。`splitSingleReply` 多回傳一個布林值表示尾段是否被丟棄，`logFindingsUnavailable` 把它記成 `tail_dropped` 欄位。
 
 ## `appendFindingsBlock` 的判定順序
 

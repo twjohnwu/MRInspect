@@ -1,7 +1,7 @@
 ---
 status: approved
 approved_date: 2026-12-19
-approved_fingerprint: 10a34a63252de6f113052145d1c4062c0cf9100233cbdc1531b5316eb665b355
+approved_fingerprint: 4693781600e80f6bc5b79fff406d3ec3552f64c252fdca38c9fc52869eab6955
 design_ux_fingerprint: null
 language: zh-TW
 ---
@@ -17,7 +17,7 @@ language: zh-TW
 
 ## 已知限制（本 change 接受）
 
-- **JSON 寫壞時會被看見。** 模型沒有照契約輸出時（見 REQ-02），整份回覆原樣貼出，人會在 note 裡看到那段 JSON。本 change 選擇不丟任何審查文字。發生率由 S-11 量測。
+- **模型開始寫 JSON 區塊後，分隔行之後的內容不貼。** 回覆恰有一行分隔行，且其後沒有內容或以 fence 開頭行起始時，note 只貼分隔行之前的文字，即使 JSON 寫壞或被輸出上限截斷在中途（見 REQ-02）。模型在 JSON 區塊之後多寫的文字因此不會出現在 note。被審 diff 若誘使模型提早寫分隔行與 fence 開頭行，其後的審查文字會被丟掉；剩下的文字未通過 `ValidateReviewContent` 時照既有規則重試。其他情況（沒有分隔行、多行分隔行、分隔行之後接的不是 fence 開頭行）整份回覆原樣貼出，人可能在 note 裡看到 JSON。發生率由 S-11 量測。
 - **single 的 findings 不保證與可見審查說的是同一件事。** JSON 與 markdown 是同一次回覆的兩個部分，程式不比對兩者的內容。被審 diff 可以誘使模型讓兩者不同。因此 findings 一律視為不受信任的資料（見 Domain Language）。multi 模式沒有這個問題：note 與 findings 出自同一份資料。
 - **分隔行寫在未關閉的 code fence 內時仍會切開。** 切開後審查文字一行不少，findings 照常取得，但 note 的顯示可能變差：外層 fence 若原本靠 JSON 區塊的結尾 fence 行關閉，切開後它就不再關閉，footer 會被顯示成 code block 裡的文字。為了不讓 findings 區塊那一行 base64 跟著露出，REQ-05 在貼出的內容 fence 行數為奇數時不寫區塊；這條規則只數以三個反引號開頭的行，`~~~` 或縮排的 fence 不在內，那些情況下 base64 仍可能被人看到。這不是注入：那一行只有固定前後綴與 base64。另外，切開後 JSON 不再計入驗證，所以原本會因 JSON 內容而驗證失敗的回覆可能改為通過。程式不追蹤 fence 的開與關。
 - **diff 可以讓 findings 不可用。** 被審 diff 若誘使模型多寫一行分隔行，結果是 `available=false`，整份回覆（含 JSON）照貼。
@@ -76,7 +76,7 @@ single 與 reflect 模式送給模型的審查 prompt，等於 `ComposeReviewPro
 - Test mapping: `internal/reviewer/structured_findings_test.go::TestStructuredFindings_ContractOnlyOnSinglePrompt`
 - Verification command: `go test ./internal/reviewer/ ./internal/prompt/ -run 'TestStructuredFindings_ContractOnlyOnSinglePrompt|TestCompose_SingleModeUnchanged|TestGoldenFixtureDeterminism' -count=1 -v`
 
-## REQ-02 從 single 回覆取出 findings，且不丟任何審查文字
+## REQ-02 從 single 回覆取出 findings
 
 處理對象是模型的原始回覆，在 `cleanResponse` 之前進行。逐行比對時先去掉行尾的 `\r`。只有下列條件全部成立時才「切開」回覆，並依序檢查：
 
@@ -87,11 +87,14 @@ single 與 reflect 模式送給模型的審查 prompt，等於 `ComposeReviewPro
 
 切開時，審查文字是分隔行之前的內容（去掉結尾空白），findings 取 `lane.Parse` 的結果原樣使用（未知 severity 轉為 `medium`、過長欄位截斷、缺 `title` 或 `rationale` 的 finding 被丟棄，都不算失敗），每個 finding 的 `ReportedBy` 為 `["single"]`，findings 結果為 `available=true`。沒有 finding 時清單是空清單，不是 null。
 
-任一條件不成立時不切：審查文字是完整的原始回覆，findings 結果為 `available=false`。
+任一條件不成立時 findings 結果為 `available=false`，審查文字依下列規則決定：
+
+- 條件 1 成立，且 findings 尾段去掉前後空白後是空的，或其第一行去掉行尾空白後恰等於三個反引號或三個反引號接小寫 `json`：審查文字是分隔行之前的內容（去掉結尾空白），findings 尾段不貼。回覆被輸出上限截斷在 JSON 中途屬於這一類。
+- 其餘情況：審查文字是完整的原始回覆。
 
 之後的 `cleanResponse` 與 `ValidateReviewContent` 作用在審查文字上。審查文字未通過驗證時照既有規則重試；切開後 JSON 不再計入驗證的長度，這是預期行為。findings 結果來自最後被採用的那一次回覆。不得為了 findings 多呼叫一次模型。
 
-一次審查最後採用的那一份回覆為 `available=false` 時，記一筆訊息含 `structured findings unavailable` 的 Warn，帶 `reason` 欄位，值依第一個不成立的條件為 `no_separator`、`multiple_separators`、`bad_fence`、`invalid_json`、`parse_failed` 之一（兩個 fence 行之間的內容超過 `lane.Parse` 的大小上限時不做條件 3 的檢查，直接屬於 `parse_failed`；超過數量或深度上限也屬於 `parse_failed`，但巢狀深到 `json.Valid` 本身就失敗時屬於 `invalid_json`）。Warn 除 `reason` 外不帶其他欄位，不含回覆內容或解析錯誤的文字。其他回覆（重試中被捨棄的、reflect 模式中最後沒被採用的）不記這筆 Warn。
+一次審查最後採用的那一份回覆為 `available=false` 時，記一筆訊息含 `structured findings unavailable` 的 Warn，帶 `reason` 欄位，值依第一個不成立的條件為 `no_separator`、`multiple_separators`、`bad_fence`、`invalid_json`、`parse_failed` 之一（兩個 fence 行之間的內容超過 `lane.Parse` 的大小上限時不做條件 3 的檢查，直接屬於 `parse_failed`；超過數量或深度上限也屬於 `parse_failed`，但巢狀深到 `json.Valid` 本身就失敗時屬於 `invalid_json`）。Warn 另帶布林欄位 `tail_dropped`：findings 尾段沒有貼出時為 true，審查文字是完整的原始回覆時為 false。除這兩個欄位外不帶其他欄位，不含回覆內容或解析錯誤的文字。其他回覆（重試中被捨棄的、reflect 模式中最後沒被採用的）不記這筆 Warn。
 
 ### S-02 合法回覆：取得 findings，貼出的文字不含 JSON
 
@@ -104,13 +107,14 @@ single 與 reflect 模式送給模型的審查 prompt，等於 `ComposeReviewPro
 - Test mapping: `internal/reviewer/structured_findings_test.go::TestStructuredFindings_SingleParsesAndStrips`
 - Verification command: `go test ./internal/reviewer/ -run 'TestStructuredFindings_SingleParsesAndStrips' -count=1 -v`
 
-### S-03 不切的情況：完整回覆照貼，findings 不可用
+### S-03 findings 不可用的情況：審查文字依表格決定
 
-- GIVEN enrichment 關閉，`Incremental.Enabled=false`，沒有 RAG store；表格驅動的回覆，見 Decision tables「single 回覆的處理」中 Scenario 為 S-03 的各列，每一列的 markdown 部分都能通過 `ValidateReviewContent`，且每一列的回覆各含一個該列獨有的記號字串
+- GIVEN enrichment 關閉，`Incremental.Enabled=false`，沒有 RAG store；表格驅動的回覆，見 Decision tables「single 回覆的處理」中 Scenario 為 S-03 的各列，每一列分隔行之前的 markdown 部分都能通過 `ValidateReviewContent`；每一列的 markdown 部分含一個該列獨有的記號字串，分隔行之後有內容的列在該內容中另含第二個該列獨有的記號字串
 - WHEN 以 single 模式執行 `Run`
-- THEN 每一列貼出的 body 等於 `ReviewNoteMarker`、換行、`SanitizeInput(cleanResponse(原始回覆)+footer)` 三者相接；
+- THEN 每一列貼出的 body 等於 `ReviewNoteMarker`、換行、`SanitizeInput(cleanResponse(審查文字)+footer)` 三者相接，其中審查文字依該表「審查文字」欄，是完整的原始回覆或分隔行之前的內容（去掉結尾空白）；
+  AND 「審查文字」欄為「分隔行之前」的各列，貼出的 body 不含 `MRINSPECT-FINDINGS-JSON`，也不含該列的第二個記號字串；
   AND findings 結果為 `available=false`；
-  AND log 有一筆含 `structured findings unavailable` 的 Warn，其 `reason` 符合該表；所有 log 記錄都不含該列的記號字串；
+  AND log 有一筆含 `structured findings unavailable` 的 Warn，其 `reason` 與 `tail_dropped` 符合該表；所有 log 記錄都不含該列的任何記號字串；
   AND `Generate` 被呼叫 1 次
 - Test mapping: `internal/reviewer/structured_findings_test.go::TestStructuredFindings_SingleKeepsFullTextWhenNotSplit`
 - Verification command: `go test ./internal/reviewer/ -run 'TestStructuredFindings_SingleKeepsFullTextWhenNotSplit' -count=1 -v`
@@ -235,16 +239,19 @@ findings 結果為 `available=true` 時，`postReviewWithFooter` 與 `postIncrem
 
 ### single 回覆的處理
 
-| 回覆內容 | 是否切開 | findings 結果 | Warn 的 `reason` | Scenario |
-|---|---|---|---|---|
-| 合法 markdown＋一行分隔行＋一個內容為單一 JSON 物件的 fenced block | 切 | `available=true` | 無 | S-02 |
-| 沒有分隔行 | 不切 | `available=false` | `no_separator` | S-03 |
-| 兩行分隔行 | 不切 | `available=false` | `multiple_separators` | S-03 |
-| 分隔行之後的 fenced block 後面還有文字 | 不切 | `available=false` | `bad_fence` | S-03 |
-| 分隔行之後有兩個 fenced block | 不切 | `available=false` | `bad_fence` | S-03 |
-| fenced block 內是一個 JSON 物件，後面接一段文字 | 不切 | `available=false` | `invalid_json` | S-03 |
-| fenced block 內是 JSON 陣列，其中一個元素是合法的 findings 物件 | 不切 | `available=false` | `invalid_json` | S-03 |
-| JSON 合法，但 `laneId` 不是 `single` 或沒有 `laneId` | 不切 | `available=false` | `parse_failed` | S-03 |
+| 回覆內容 | 審查文字 | findings 結果 | Warn 的 `reason` | `tail_dropped` | Scenario |
+|---|---|---|---|---|---|
+| 合法 markdown＋一行分隔行＋一個內容為單一 JSON 物件的 fenced block | 分隔行之前 | `available=true` | 無 | 無 | S-02 |
+| 沒有分隔行 | 完整回覆 | `available=false` | `no_separator` | false | S-03 |
+| 兩行分隔行 | 完整回覆 | `available=false` | `multiple_separators` | false | S-03 |
+| 分隔行之後接一段文字，沒有 fenced block | 完整回覆 | `available=false` | `bad_fence` | false | S-03 |
+| 分隔行是回覆的最後一行 | 分隔行之前 | `available=false` | `bad_fence` | true | S-03 |
+| 分隔行之後是 fence 開頭行與不完整的 JSON，沒有結尾 fence 行（輸出被截斷） | 分隔行之前 | `available=false` | `bad_fence` | true | S-03 |
+| 分隔行之後的 fenced block 後面還有文字 | 分隔行之前 | `available=false` | `bad_fence` | true | S-03 |
+| 分隔行之後有兩個 fenced block | 分隔行之前 | `available=false` | `bad_fence` | true | S-03 |
+| fenced block 內是一個 JSON 物件，後面接一段文字 | 分隔行之前 | `available=false` | `invalid_json` | true | S-03 |
+| fenced block 內是 JSON 陣列，其中一個元素是合法的 findings 物件 | 分隔行之前 | `available=false` | `invalid_json` | true | S-03 |
+| JSON 合法，但 `laneId` 不是 `single` 或沒有 `laneId` | 分隔行之前 | `available=false` | `parse_failed` | true | S-03 |
 
 ### reflect 的 findings 來源
 
@@ -286,7 +293,7 @@ findings 結果為 `available=true` 時，`postReviewWithFooter` 與 `postIncrem
 ## Requirements Checklist
 
 - [ ] single 模式輸出結構化 findings（REQ-01、REQ-02）
-- [ ] 不因 findings 丟掉任何審查文字（S-03）
+- [ ] 模型未開始寫 JSON 區塊時不丟任何審查文字；開始寫之後只貼分隔行之前的文字（S-03）
 - [ ] reflect 模式的 findings 與採用的回覆一致（REQ-03）
 - [ ] 三種模式都把 findings 交給呼叫端（REQ-04）
 - [ ] eval 報告看得到 findings 是否可用與數量（S-07）
@@ -303,7 +310,7 @@ findings 結果為 `available=true` 時，`postReviewWithFooter` 與 `postIncrem
 - 註解內放明文 JSON：內容含 `-->` 會提前結束註解。
 - 可見的 fenced 區塊並經過 `SanitizeInput`：人會看到一長串資料，且 `SanitizeInput` 會破壞 JSON。
 - 把契約加進 `ComposeReviewPrompt`：lane prompt 內部也呼叫它，會讓每個 lane 重複收到契約，並打破 prompt golden。
-- 分隔行之後的內容一律移除：被審 diff 可誘使模型提早輸出分隔行，之後的真正審查會被靜默丟掉。
+- 分隔行之後的內容一律移除：被審 diff 可誘使模型提早輸出分隔行，之後的真正審查會被靜默丟掉。（2026-12-19 修訂：使用者接受其中一部分。分隔行之後沒有內容或緊接 fence 開頭行時，尾段不貼；見 REQ-02 與已知限制。）
 - 沒有分隔行時改用「最後一個 fenced block」當 JSON：模型沒輸出 JSON 時，最後一個 fenced block 是審查裡的程式碼建議，切掉會破壞 note。
 - 只靠 `lane.Parse` 判斷尾段：它在內容不是單一物件時會退而取最後一個 `{...}`，fenced block 內夾帶的文字或其他陣列元素會被丟掉。所以先要求內容是單一個頂層 JSON 物件。
 - JSON 不帶 `laneId`：`lane.Parse` 要求這個欄位，不帶就得另寫一套解析。
@@ -349,6 +356,8 @@ council 第 5 輪（最後一輪，安全席以 Codex 執行）：REQ-01 3/3、R
 - REQ-05（正確性席）: 第 4 輪補的 body 公式把 `cleanResponse` 套到 multi 模式，與現行程式不符 → 改為只適用 single、reflect 與降級路徑。
 - REQ-02、03、05（安全席）: 第 4 輪寫的已知限制「note 原本就已破版」不成立。外層 fence 可能原本靠 JSON 區塊的結尾 fence 行關閉，是切開才讓 footer 與 findings 區塊落進 code block → 已知限制改寫為事實。使用者裁決：貼出的內容 fence 行數為奇數時不寫 findings 區塊（照樣切開、照樣回傳 findings），已寫進 REQ-05 與 S-10 列 (e)。這條規則沒有經過抗辯。
 - 上方第 2、3 輪紀錄中提到的 fence 條件與條件編號是當時的版本，fence 條件已於第 4 輪移除。
+
+核准後修訂（2026-12-19，使用者裁決，沒有經過抗辯）：整體審查指出，回覆被輸出上限截斷在 JSON 中途時，整份回覆照貼會讓 note 留下分隔行與未關閉的 fence，footer 被顯示成 code。REQ-02 改為：恰有一行分隔行，且其後沒有內容或以 fence 開頭行起始時，尾段一律不貼；Warn 加 `tail_dropped`。代價寫進已知限制第一條。
 
 900000 位元組的 body 上限是保守值；GitLab 實際的 note 長度上限未在本 repo 內查證，plan 階段要查官方文件確認。
 
