@@ -2,6 +2,7 @@ package reviewer
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -122,4 +123,223 @@ func TestStructuredFindings_ContractOnlyOnSinglePrompt(t *testing.T) {
 			}
 		}
 	})
+}
+
+const (
+	singleTestFence      = "```"
+	singleTestValidBlock = `{"laneId":"single","findings":[{"title":"valid finding","severity":"high","rationale":"why"}]}`
+)
+
+// singleTestReview is a markdown review that passes ValidateReviewContent and
+// carries marker so a test can prove the review text survived.
+func singleTestReview(marker string) string {
+	return "## Code Review\n## Findings\n" + marker + "\n## Verdict\nApproved"
+}
+
+// singleTestTail renders a findings separator line followed by one fenced block.
+func singleTestTail(body string) string {
+	return "\n" + findingsSeparator + "\n" + singleTestFence + "json\n" + body + "\n" + singleTestFence
+}
+
+// singleTestFixture builds a single-mode reviewer that replies with the given
+// raw responses in order, plus an INFO-level log recorder.
+func singleTestFixture(t *testing.T, v configurableValidator, retryAttempts int, responses ...string) (*MRInspectReviewer, *fakeGitLab, *sequencedProvider, func() string) {
+	t.Helper()
+	r, gl := newReviewerFixture(t, fakeComposer{prompt: "single prompt"})
+	provider := &sequencedProvider{responses: responses}
+	r.ai = provider
+	r.validator = v
+	r.cfg.Validation.AIRetryAttempts = retryAttempts
+	return r, gl, provider, installInfoLogRecorder(t, r)
+}
+
+// unavailableWarns decodes the Warn records whose message carries
+// "structured findings unavailable".
+func unavailableWarns(t *testing.T, logs string) []map[string]any {
+	t.Helper()
+	var warns []map[string]any
+	for _, line := range strings.Split(logs, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || !strings.Contains(line, "structured findings unavailable") {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("decode log line %q: %v", line, err)
+		}
+		if level, _ := record["level"].(string); strings.EqualFold(level, "WARN") {
+			warns = append(warns, record)
+		}
+	}
+	return warns
+}
+
+// TestStructuredFindings_SingleParsesAndStrips verifies REQ-02 / S-02.
+func TestStructuredFindings_SingleParsesAndStrips(t *testing.T) {
+	ctx := context.Background()
+	mr := gitlab.MergeRequest{IID: 7, Title: "Structured findings"}
+	block := `{"laneId":"single","findings":[` +
+		`{"title":"first finding","severity":"high","rationale":"why one","file":"a.go","line":10},` +
+		`{"title":"second finding","severity":"critical","rationale":"why two","file":"b.go","line":20}]}`
+	reply := singleTestReview("S02-REVIEW-TEXT") + singleTestTail(block)
+	r, gl, provider, logs := singleTestFixture(t, configurableValidator{}, 1, reply)
+
+	content, _, status, err := r.generateReviewForExplicitModeWithStatus(ctx, EvalModeSingle, "diff --git a/a.go b/a.go", nil, mr)
+	if err != nil {
+		t.Fatalf("generate single review: %v", err)
+	}
+	if err := r.postReviewWithFooter(ctx, content, ""); err != nil {
+		t.Fatalf("post review: %v", err)
+	}
+
+	note := gl.lastNote(t)
+	if !strings.Contains(note, "S02-REVIEW-TEXT") {
+		t.Errorf("posted note lost the review text: %q", note)
+	}
+	if strings.Contains(note, findingsSeparator) {
+		t.Errorf("posted note contains %q: %q", findingsSeparator, note)
+	}
+	if strings.Contains(note, `"laneId"`) {
+		t.Errorf("posted note contains the findings JSON: %q", note)
+	}
+	if !status.findings.Available || status.findings.Partial {
+		t.Errorf("findings available=%v partial=%v, want true/false", status.findings.Available, status.findings.Partial)
+	}
+	want := []struct {
+		title, file, severity string
+		line                  int
+	}{
+		{"first finding", "a.go", "high", 10},
+		{"second finding", "b.go", "medium", 20},
+	}
+	if len(status.findings.Findings) != len(want) {
+		t.Fatalf("findings count = %d, want %d", len(status.findings.Findings), len(want))
+	}
+	for i, w := range want {
+		got := status.findings.Findings[i]
+		if got.Title != w.title || got.File != w.file || string(got.Severity) != w.severity {
+			t.Errorf("finding %d = {%q %q %q}, want {%q %q %q}", i, got.Title, got.File, got.Severity, w.title, w.file, w.severity)
+		}
+		if got.Line == nil || *got.Line != w.line {
+			t.Errorf("finding %d line = %v, want %d", i, got.Line, w.line)
+		}
+		if len(got.ReportedBy) != 1 || got.ReportedBy[0] != "single" {
+			t.Errorf("finding %d ReportedBy = %v, want [single]", i, got.ReportedBy)
+		}
+	}
+	if warns := unavailableWarns(t, logs()); len(warns) != 0 {
+		t.Errorf("unexpected structured findings unavailable warns: %v", warns)
+	}
+	if provider.calls != 1 {
+		t.Errorf("Generate calls = %d, want 1", provider.calls)
+	}
+}
+
+// TestStructuredFindings_SingleKeepsFullTextWhenNotSplit verifies REQ-02 / S-03,
+// one row per S-03 row of the spec decision table "single 回覆的處理", in order.
+func TestStructuredFindings_SingleKeepsFullTextWhenNotSplit(t *testing.T) {
+	ctx := context.Background()
+	mr := gitlab.MergeRequest{IID: 7, Title: "Structured findings"}
+	sep := findingsSeparator
+	fence := singleTestFence
+	valid := singleTestValidBlock
+
+	cases := []struct {
+		name   string
+		marker string
+		tail   string
+		reason string
+	}{
+		{"no separator", "ROW-NO-SEPARATOR", "\n" + fence + "json\n" + valid + "\n" + fence, "no_separator"},
+		{"two separators", "ROW-TWO-SEPARATORS", singleTestTail(valid) + "\n" + sep, "multiple_separators"},
+		{"text after fence", "ROW-TEXT-AFTER-FENCE", singleTestTail(valid) + "\ntrailing prose", "bad_fence"},
+		{"two fenced blocks", "ROW-TWO-FENCES", singleTestTail(valid) + "\n" + fence + "json\n" + valid + "\n" + fence, "bad_fence"},
+		{"object then text", "ROW-OBJECT-THEN-TEXT", singleTestTail(valid + "\ntrailing prose"), "invalid_json"},
+		{"array of objects", "ROW-JSON-ARRAY", singleTestTail("[" + valid + "]"), "invalid_json"},
+		{"wrong laneId", "ROW-WRONG-LANE", singleTestTail(`{"laneId":"multi","findings":[]}`), "parse_failed"},
+	}
+	if len(cases) != 7 {
+		t.Fatalf("case count = %d, want the 7 S-03 rows", len(cases))
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reply := singleTestReview(tc.marker) + tc.tail
+			r, gl, provider, logs := singleTestFixture(t, configurableValidator{}, 1, reply)
+
+			content, _, status, err := r.generateReviewForExplicitModeWithStatus(ctx, EvalModeSingle, "diff --git a/a.go b/a.go", nil, mr)
+			if err != nil {
+				t.Fatalf("generate single review: %v", err)
+			}
+			if err := r.postReviewWithFooter(ctx, content, ""); err != nil {
+				t.Fatalf("post review: %v", err)
+			}
+
+			note := gl.lastNote(t)
+			if !strings.Contains(note, tc.marker) {
+				t.Errorf("posted note lost marker %q", tc.marker)
+			}
+			wantNote := ReviewNoteMarker + "\n" + r.validator.SanitizeInput(r.cleanResponse(reply))
+			if note != wantNote {
+				t.Errorf("posted note = %q, want the full cleaned reply %q", note, wantNote)
+			}
+			if status.findings.Available {
+				t.Errorf("findings available = true, want false")
+			}
+			allLogs := logs()
+			warns := unavailableWarns(t, allLogs)
+			if len(warns) != 1 {
+				t.Fatalf("structured findings unavailable warns = %d, want 1", len(warns))
+			}
+			if got := warns[0]["reason"]; got != tc.reason {
+				t.Errorf("warn reason = %v, want %q", got, tc.reason)
+			}
+			if strings.Contains(allLogs, tc.marker) {
+				t.Errorf("log records contain marker %q", tc.marker)
+			}
+			if provider.calls != 1 {
+				t.Errorf("Generate calls = %d, want 1", provider.calls)
+			}
+		})
+	}
+}
+
+// TestStructuredFindings_RetryUsesAdoptedAttempt verifies REQ-02 / S-04.
+func TestStructuredFindings_RetryUsesAdoptedAttempt(t *testing.T) {
+	ctx := context.Background()
+	mr := gitlab.MergeRequest{IID: 7, Title: "Structured findings"}
+	block := func(title string) string {
+		return `{"laneId":"single","findings":[{"title":"` + title + `","severity":"high","rationale":"why"}]}`
+	}
+	first := singleTestReview("S04-REJECTED-ATTEMPT") + singleTestTail(block("first"))
+	second := singleTestReview("S04-ADOPTED-ATTEMPT") + singleTestTail(block("second"))
+	v := configurableValidator{validateReviewContent: func(content string) error {
+		if strings.Contains(content, "S04-REJECTED-ATTEMPT") {
+			return errors.New("reject first reply")
+		}
+		return nil
+	}}
+	r, gl, provider, _ := singleTestFixture(t, v, 2, first, second)
+
+	content, _, status, err := r.generateReviewForExplicitModeWithStatus(ctx, EvalModeSingle, "diff --git a/a.go b/a.go", nil, mr)
+	if err != nil {
+		t.Fatalf("generate single review: %v", err)
+	}
+	if err := r.postReviewWithFooter(ctx, content, ""); err != nil {
+		t.Fatalf("post review: %v", err)
+	}
+
+	note := gl.lastNote(t)
+	if !strings.Contains(note, "S04-ADOPTED-ATTEMPT") || strings.Contains(note, "S04-REJECTED-ATTEMPT") {
+		t.Errorf("posted note is not the second attempt's review text: %q", note)
+	}
+	if !status.findings.Available {
+		t.Fatalf("findings available = false, want true")
+	}
+	if len(status.findings.Findings) != 1 || status.findings.Findings[0].Title != "second" {
+		t.Errorf("findings = %+v, want exactly one titled second", status.findings.Findings)
+	}
+	if provider.calls != 2 {
+		t.Errorf("Generate calls = %d, want 2", provider.calls)
+	}
 }

@@ -15,7 +15,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`。
 - Verification command: `go test ./internal/reviewer/ ./internal/prompt/ -run 'TestStructuredFindings_ContractOnlyOnSinglePrompt|TestCompose_SingleModeUnchanged|TestGoldenFixtureDeterminism|TestIncrementalRules' -count=1 -v`
 
-## T2 `[ ]` `S-02,S-03,S-04` [MODIFY] 從 single 回覆切出 findings
+## T2 `[x]` `S-02,S-03,S-04` [MODIFY] 從 single 回覆切出 findings
 
 - 檔案：`internal/reviewer/findings.go`（`FindingsResult`、`splitSingleReply`，判定順序見 design-be.md）、`internal/reviewer/reviewer.go`（NEW `generateReviewWithFindings`、`logFindingsUnavailable`；`generateReview` :474 改為包裝；`generationStatus` :94 加 `findings`；`generateReviewForExplicitModeWithStatus` :289 的 single 分支；`generateReviewForMode` :270 多回傳 `generationStatus`，`generateReviewForExplicitMode` :284 若無呼叫者則刪除；`Run` :245）、`internal/reviewer/structured_findings_test.go`
 - RED：`TestStructuredFindings_SingleParsesAndStrips`（REQ-02 / S-02）、`TestStructuredFindings_SingleKeepsFullTextWhenNotSplit`（REQ-02 / S-03，表格驅動，列與 spec「single 回覆的處理」中 Scenario 為 S-03 的 7 列一一對應，每列回覆含該列獨有的記號字串）、`TestStructuredFindings_RetryUsesAdoptedAttempt`（REQ-02 / S-04）。findings 結果經 `generateReviewForExplicitModeWithStatus` 回傳的 `generationStatus.findings` 取得（`EvalOutcome` 的欄位到 T4 才有）；note body 經 `gl.lastNote(t)`；log 經 `installInfoLogRecorder`。stub：`FindingsResult` 型別、`generationStatus.findings` 欄位，與回傳零值的 `splitSingleReply`、`generateReviewWithFindings`，使 RED 以斷言失敗收場。

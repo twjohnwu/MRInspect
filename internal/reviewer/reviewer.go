@@ -95,6 +95,7 @@ type generationStatus struct {
 	reflectApplied bool
 	reflectChanged bool
 	multiFanout    *lane.FanoutResult
+	findings       FindingsResult
 }
 
 // MRInspectReviewer orchestrates the full code review pipeline.
@@ -242,7 +243,7 @@ func (r *MRInspectReviewer) Run(ctx context.Context) {
 	}
 
 	stage = "generateReview"
-	reviewContent, footer, err := r.generateReviewForMode(ctx, fetched.diff, fetched.changes, mr)
+	reviewContent, footer, _, err := r.generateReviewForMode(ctx, fetched.diff, fetched.changes, mr)
 	if err != nil {
 		finalErr = err
 		r.postErrorComment(ctx, err, stage)
@@ -267,7 +268,7 @@ func (r *MRInspectReviewer) Run(ctx context.Context) {
 	r.log.Info("review posted successfully", "mr", r.mrIID, "project", r.projectID)
 }
 
-func (r *MRInspectReviewer) generateReviewForMode(ctx context.Context, codeDiff string, changes []gitlab.Change, mr gitlab.MergeRequest) (string, footerAggregation, error) {
+func (r *MRInspectReviewer) generateReviewForMode(ctx context.Context, codeDiff string, changes []gitlab.Change, mr gitlab.MergeRequest) (string, footerAggregation, generationStatus, error) {
 	mode := EvalModeSingle
 	if r.cfg.SelfReflection {
 		mode = EvalModeReflect
@@ -275,7 +276,7 @@ func (r *MRInspectReviewer) generateReviewForMode(ctx context.Context, codeDiff 
 	if r.cfg.ReviewMode == "multi" {
 		mode = EvalModeMulti
 	}
-	return r.generateReviewForExplicitMode(ctx, mode, codeDiff, changes, mr)
+	return r.generateReviewForExplicitModeWithStatus(ctx, mode, codeDiff, changes, mr)
 }
 
 // generateReviewForExplicitMode is the shared generation seam used by both
@@ -289,8 +290,9 @@ func (r *MRInspectReviewer) generateReviewForExplicitMode(ctx context.Context, m
 func (r *MRInspectReviewer) generateReviewForExplicitModeWithStatus(ctx context.Context, mode EvalMode, codeDiff string, changes []gitlab.Change, mr gitlab.MergeRequest) (string, footerAggregation, generationStatus, error) {
 	switch mode {
 	case EvalModeSingle:
-		content, err := r.generateReview(ctx, codeDiff, mr)
-		return content, footerAggregation{enrichmentDegraded: r.enrichDegraded}, generationStatus{}, err
+		content, findings, err := r.generateReviewWithFindings(ctx, codeDiff, mr)
+		r.logFindingsUnavailable(findings)
+		return content, footerAggregation{enrichmentDegraded: r.enrichDegraded}, generationStatus{findings: findings}, err
 	case EvalModeReflect:
 		content, err := r.generateReview(ctx, codeDiff, mr)
 		footer := footerAggregation{enrichmentDegraded: r.enrichDegraded}
@@ -471,7 +473,16 @@ func (r *MRInspectReviewer) reduceDiff(codeDiff string, changes []gitlab.Change,
 	})
 }
 
+// generateReview is the findings-less view of generateReviewWithFindings.
 func (r *MRInspectReviewer) generateReview(ctx context.Context, codeDiff string, mr gitlab.MergeRequest) (string, error) {
+	content, _, err := r.generateReviewWithFindings(ctx, codeDiff, mr)
+	return content, err
+}
+
+// generateReviewWithFindings returns the review text and the structured
+// findings of the adopted attempt. It never logs the findings outcome; callers
+// do so through logFindingsUnavailable once the result is final.
+func (r *MRInspectReviewer) generateReviewWithFindings(ctx context.Context, codeDiff string, mr gitlab.MergeRequest) (string, FindingsResult, error) {
 	start := time.Now()
 	r.retrieveReviewRAG(ctx, codeDiff)
 	r.enrichDegraded = nil
@@ -482,7 +493,7 @@ func (r *MRInspectReviewer) generateReview(ctx context.Context, codeDiff string,
 		var err error
 		reviewPrompt, err = r.prompt.ComposeReviewPrompt(loadedProject, codeDiff, mr)
 		if err != nil {
-			return "", fmt.Errorf("prompt composition failed: %w", err)
+			return "", FindingsResult{}, fmt.Errorf("prompt composition failed: %w", err)
 		}
 	}
 	if projectErr != nil {
@@ -498,11 +509,12 @@ func (r *MRInspectReviewer) generateReview(ctx context.Context, codeDiff string,
 		var ok bool
 		turnProvider, ok = r.ai.(ai.TurnProvider)
 		if !ok {
-			return "", fmt.Errorf("enrichment: provider does not support tool calls")
+			return "", FindingsResult{}, fmt.Errorf("enrichment: provider does not support tool calls")
 		}
 	}
 
 	var reviewContent string
+	var findings FindingsResult
 	var lastErr error
 	var sentPrompt string
 	dumpsEnabled := r.cfg.ReviewDumpEnabled
@@ -531,7 +543,9 @@ func (r *MRInspectReviewer) generateReview(ctx context.Context, codeDiff string,
 			continue
 		}
 
-		cleaned := r.cleanResponse(rawResponse)
+		reviewText, split, reason := splitSingleReply(rawResponse)
+		split.reason = reason
+		cleaned := r.cleanResponse(reviewText)
 		if err := r.validator.ValidateReviewContent(cleaned); err != nil {
 			lastErr = err
 			r.logValidationFailure(attempt, reviewPrompt, rawResponse, cleaned, err, dumpsEnabled)
@@ -539,20 +553,30 @@ func (r *MRInspectReviewer) generateReview(ctx context.Context, codeDiff string,
 		}
 
 		reviewContent = cleaned
+		findings = split
 		r.enrichDegraded = degraded
 		break
 	}
 
 	if reviewContent == "" {
 		if lastErr != nil {
-			return "", fmt.Errorf("generateReview: all attempts failed: %w", lastErr)
+			return "", FindingsResult{}, fmt.Errorf("generateReview: all attempts failed: %w", lastErr)
 		}
-		return "", fmt.Errorf("generateReview: no review generated")
+		return "", FindingsResult{}, fmt.Errorf("generateReview: no review generated")
 	}
 
 	dur := time.Since(start).Milliseconds()
 	r.log.LogStep("generateReview", &dur, map[string]any{"contentLength": len(reviewContent)})
-	return reviewContent, nil
+	return reviewContent, findings, nil
+}
+
+// logFindingsUnavailable warns when structured findings could not be split from
+// a reply. Only the reason is logged, never reply content.
+func (r *MRInspectReviewer) logFindingsUnavailable(res FindingsResult) {
+	if res.reason == "" {
+		return
+	}
+	r.log.Warn("structured findings unavailable", "reason", res.reason)
 }
 
 func (r *MRInspectReviewer) callAI(ctx context.Context, reviewPrompt string) (string, error) {
