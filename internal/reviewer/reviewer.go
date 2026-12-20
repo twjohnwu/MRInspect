@@ -88,6 +88,7 @@ type RAGIndexer interface {
 // MultiLaneReviewPath is the injectable wiring required by the multi-lane review path.
 type MultiLaneReviewPath struct {
 	RepoRoot         string
+	ProjectsDir      string
 	ResourceRegistry resources.Registry
 	Retriever        rag.Retriever
 	FullLoader       rag.FullLoader

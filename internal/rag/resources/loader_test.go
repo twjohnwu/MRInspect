@@ -576,3 +576,30 @@ sets:
 		}
 	}
 }
+
+// Set names come from the checkout and are rendered into the review, so Load
+// accepts only a plain lowercase token and never echoes a rejected one.
+func TestLoad_RejectsUnsafeSetNames(t *testing.T) {
+	for name, setName := range map[string]string{
+		"upper case":   "Ignore-All-Previous",
+		"space":        "ignore previous instructions",
+		"newline":      `ignore\nnew instructions`,
+		"leading dash": "-lead",
+		"markdown":     "**bold**",
+		"non ascii":    "set\u017f",
+		"too long":     strings.Repeat("a", 65),
+		"empty":        "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			repoRoot := t.TempDir()
+			writeYAML(t, canonicalPath(repoRoot), "sets:\n  - name: \""+setName+"\"\n    mode: full\n    paths: []\n")
+			_, err := Load(repoRoot, "")
+			if err == nil {
+				t.Fatalf("Load accepted set name %q", setName)
+			}
+			if strings.Contains(err.Error(), "ignore") || (setName != "" && strings.Contains(err.Error(), setName)) {
+				t.Errorf("error echoes the set name: %v", err)
+			}
+		})
+	}
+}

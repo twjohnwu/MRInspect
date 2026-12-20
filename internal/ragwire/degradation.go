@@ -82,6 +82,8 @@ func resourceCause(err error) string {
 		return "outside the resource root"
 	case errors.Is(err, pathconfine.ErrSensitivePath):
 		return "hidden or secret file"
+	case errors.Is(err, pathconfine.ErrNonCanonicalName):
+		return "name differs from the name on disk"
 	case errors.Is(err, fs.ErrNotExist):
 		return "not found"
 	default:

@@ -31,10 +31,11 @@ func registerRAGSources(cfg config.Config, projectID, artifactRef string) {
 	ragwire.RegisterBuiltinBackends()
 }
 
-// loadResourceRegistry loads the RAG resource sets under repoRoot. A failure
-// is logged and leaves an empty registry, as the review path always did.
-func loadResourceRegistry(repoRoot string, log *logger.Logger) resources.Registry {
-	registry, err := resources.Load(repoRoot, "")
+// loadResourceRegistry loads the RAG resource sets under repoRoot, or from the
+// absolute projectsDir when the operator set one. A failure is logged and
+// leaves an empty registry, as the review path always did.
+func loadResourceRegistry(repoRoot, projectsDir string, log *logger.Logger) resources.Registry {
+	registry, err := resources.LoadWithProjectsDir(repoRoot, projectsDir, "")
 	if err != nil {
 		log.Warn("failed to load RAG resource sets", "error", err)
 	}
@@ -43,13 +44,14 @@ func loadResourceRegistry(repoRoot string, log *logger.Logger) resources.Registr
 
 // newReviewRAG builds the production RAG dependencies and the multi-lane path
 // that shares their retriever. The caller closes deps.Retriever.
-func newReviewRAG(repoRoot string, registry resources.Registry, modelLimits map[string]int) (ragwire.ProductionReviewDependencies, reviewer.MultiLaneReviewPath) {
+func newReviewRAG(repoRoot, projectsDir string, registry resources.Registry, modelLimits map[string]int) (ragwire.ProductionReviewDependencies, reviewer.MultiLaneReviewPath) {
 	deps := ragwire.NewProductionReviewDependencies(ragwire.ReviewPathConfig{
 		ResolverConfig: rag.DefaultResolverConfig(),
 		ResourceSets:   registry.Sets,
 	})
 	return deps, reviewer.MultiLaneReviewPath{
 		RepoRoot:         repoRoot,
+		ProjectsDir:      projectsDir,
 		ResourceRegistry: registry,
 		Retriever:        deps.Retriever,
 		FullLoader:       deps.FullLoader,

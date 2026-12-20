@@ -27,11 +27,21 @@ func TestRun_UnusableProjectsDirFallsBackToSingleMode(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(unreadable, "registry.yaml"), []byte("services: {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The directory behind the escaping link is complete, so only the escape
+	// check, not a missing file, can send the review to single mode.
+	for name, body := range map[string]string{
+		"registry.yaml": "services: {}\n",
+		"lanes.yaml":    "lanes: []\n",
+	} {
+		if err := os.WriteFile(filepath.Join(outside, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.Chmod(unreadable, 0o000); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(unreadable, 0o755) })
-	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+	if err := os.Symlink(outside, filepath.Join(root, "projects")); err != nil {
 		t.Skipf("symlink unsupported: %v", err)
 	}
 
@@ -40,11 +50,16 @@ func TestRun_UnusableProjectsDirFallsBackToSingleMode(t *testing.T) {
 		dir  string
 	}{
 		{"missing", filepath.Join(tmp, "missing-dir-name")},
-		{"escapes root", "escape"},
+		{"escapes root", "projects"},
 		{"unreadable", unreadable},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "escapes root" {
+				// The relative directory is read from the working directory
+				// as well, so it must be the root for the link to be followed.
+				t.Chdir(root)
+			}
 			if tc.name == "unreadable" {
 				if _, err := os.ReadFile(filepath.Join(unreadable, "registry.yaml")); err == nil {
 					t.Skip("running with privileges that ignore directory permissions")

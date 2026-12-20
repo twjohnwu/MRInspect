@@ -100,7 +100,7 @@ func buildMCPDeps(cfg config.Config, mcpCfg mcpserver.Config, log *logger.Logger
 		return deps, cleanup, fmt.Errorf("model limits configuration error: %w", err)
 	}
 	const repoRoot = "."
-	ragDeps, multi := newReviewRAG(repoRoot, loadResourceRegistry(repoRoot, log), modelLimits)
+	ragDeps, multi := newReviewRAG(repoRoot, cfg.Projects.Directory, loadResourceRegistry(repoRoot, cfg.Projects.Directory, log), modelLimits)
 	cleanup = func() {
 		if err := ragDeps.Retriever.Close(); err != nil {
 			log.Warn("failed to clean up resolved RAG store", "error", err)

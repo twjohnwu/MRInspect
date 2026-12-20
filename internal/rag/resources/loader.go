@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -30,6 +31,15 @@ type fileSet struct {
 // non-empty, resolves all paths against repoRoot, and returns the ordered,
 // merged sets (REQ-01).
 func Load(repoRoot, system string) (Registry, error) {
+	return LoadWithProjectsDir(repoRoot, "projects", system)
+}
+
+// LoadWithProjectsDir is Load for a configured projects directory. A relative
+// projectsDir keeps the layout Load documents. An absolute one was set by the
+// operator: resources.yaml is read from it, a path declared as projects/... is
+// mapped onto it and confined to it, any other path is rejected, and nothing
+// is read from repoRoot.
+func LoadWithProjectsDir(repoRoot, projectsDir, system string) (Registry, error) {
 	root, err := filepath.Abs(repoRoot)
 	if err != nil {
 		return Registry{}, fmt.Errorf("Load: resolve repo root: %w", err)
@@ -39,10 +49,17 @@ func Load(repoRoot, system string) (Registry, error) {
 		return Registry{}, fmt.Errorf("Load: system name %q must be a relative path inside the projects directory", system)
 	}
 
-	if err := pathconfine.CheckProjectsDir(root, "projects"); err != nil {
-		return Registry{}, fmt.Errorf("Load: %w", err)
+	operatorDir := ""
+	if filepath.IsAbs(projectsDir) {
+		operatorDir = filepath.Clean(projectsDir)
+		root = operatorDir
+		projectsDir = operatorDir
+	} else {
+		if err := pathconfine.CheckProjectsDir(root, "projects"); err != nil {
+			return Registry{}, fmt.Errorf("Load: %w", err)
+		}
+		projectsDir = filepath.Join(root, "projects")
 	}
-	projectsDir := filepath.Join(root, "projects")
 
 	canonical, found, err := loadFile(projectsDir, filepath.Join(projectsDir, "resources.yaml"))
 	if err != nil {
@@ -63,7 +80,7 @@ func Load(repoRoot, system string) (Registry, error) {
 		}
 	}
 
-	return resolveSets(root, sets), nil
+	return resolveSets(root, operatorDir, sets), nil
 }
 
 // Resolve maps consumer-supplied selectors (set names or tags) against the
@@ -149,9 +166,16 @@ func loadFile(projectsDir, path string) ([]fileSet, bool, error) {
 	return registry.Sets, true, nil
 }
 
+// setNamePattern is the plain token a set name must be. Names come from the
+// checkout and are rendered into the review, so a rejected one is never echoed.
+var setNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
 func validateSets(sets []fileSet) error {
 	names := make(map[string]struct{}, len(sets))
 	for _, set := range sets {
+		if !setNamePattern.MatchString(set.Name) {
+			return errors.New("a resource set name must match ^[a-z0-9][a-z0-9_-]{0,63}$")
+		}
 		if _, exists := names[set.Name]; exists {
 			return fmt.Errorf("duplicate resource set name %q", set.Name)
 		}
@@ -180,19 +204,20 @@ func mergeSets(canonical, overlay []fileSet) []fileSet {
 	return merged
 }
 
-func resolveSets(repoRoot string, declarations []fileSet) Registry {
+func resolveSets(repoRoot, operatorDir string, declarations []fileSet) Registry {
 	registry := Registry{Sets: make([]Set, 0, len(declarations))}
 	for _, declaration := range declarations {
 		set := Set{
-			Name:    declaration.Name,
-			Root:    repoRoot,
-			Tags:    declaration.Tags,
-			Mode:    declaration.Mode,
-			Include: declaration.Include,
-			Exclude: declaration.Exclude,
+			Name:        declaration.Name,
+			Root:        repoRoot,
+			ProjectsDir: operatorDir,
+			Tags:        declaration.Tags,
+			Mode:        declaration.Mode,
+			Include:     declaration.Include,
+			Exclude:     declaration.Exclude,
 		}
 		for _, declaredPath := range declaration.Paths {
-			resolved, reason := resolvePath(repoRoot, declaredPath)
+			resolved, reason := resolvePath(repoRoot, operatorDir, declaredPath)
 			if reason != "" {
 				registry.RejectedPaths = append(registry.RejectedPaths, RejectedPath{
 					Set: declaration.Name, Path: declaredPath, Reason: reason,
@@ -206,12 +231,20 @@ func resolveSets(repoRoot string, declarations []fileSet) Registry {
 	return registry
 }
 
-func resolvePath(repoRoot, declaredPath string) (string, string) {
-	if filepath.IsAbs(declaredPath) {
-		return "", "absolute paths are not allowed"
+func resolvePath(repoRoot, operatorDir, declaredPath string) (string, string) {
+	var resolved string
+	if operatorDir != "" {
+		mapped, err := pathconfine.MapProjectsPath(operatorDir, declaredPath)
+		if err != nil {
+			return "", "path must start with projects/ when the projects directory is absolute"
+		}
+		resolved = mapped
+	} else {
+		if filepath.IsAbs(declaredPath) {
+			return "", "absolute paths are not allowed"
+		}
+		resolved = filepath.Join(repoRoot, filepath.Clean(declaredPath))
 	}
-
-	resolved := filepath.Join(repoRoot, filepath.Clean(declaredPath))
 	relative, err := filepath.Rel(repoRoot, resolved)
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 		return "", "path escapes repository root"
@@ -222,6 +255,8 @@ func resolvePath(repoRoot, declaredPath string) (string, string) {
 			return "", "path escapes repository root"
 		case errors.Is(err, pathconfine.ErrSensitivePath):
 			return "", "path names a hidden or secret file"
+		case errors.Is(err, pathconfine.ErrNonCanonicalName):
+			return "", "path name differs from the name on disk"
 		case errors.Is(err, fs.ErrNotExist) && !hasDanglingSymlink(repoRoot, relative):
 			// A plain missing path stays accepted; it is confined again at read time.
 		default:

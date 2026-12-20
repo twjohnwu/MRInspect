@@ -932,7 +932,7 @@ func TestRun_RendersThreeArmTable(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ReadFile %s: %v", path, err)
 		}
-		writeHarnessFile(t, path, strings.ReplaceAll(string(content), "shared-standards", "pipe|set"))
+		writeHarnessFile(t, path, strings.ReplaceAll(string(content), "shared-standards", "pipe-set"))
 	}
 	registry, err := resources.Load(harness.repoRoot, "margherita-pizza")
 	if err != nil {
@@ -951,8 +951,8 @@ func TestRun_RendersThreeArmTable(t *testing.T) {
 	if got := strings.Count(report, tableHeader); got != 1 {
 		t.Errorf("table header count = %d, want 1", got)
 	}
-	if !strings.Contains(report, `| pipe\|set |`) {
-		t.Error(`report does not contain escaped set name "pipe\|set"`)
+	if !strings.Contains(report, `| pipe-set |`) {
+		t.Error(`report does not contain set name "pipe-set"`)
 	}
 	if got := headerValue(t, report, "pool"); !strings.Contains(got, "shuffle=") {
 		t.Errorf("pool = %q, want it to contain shuffle=", got)
@@ -980,13 +980,13 @@ func TestRun_RendersThreeArmTable(t *testing.T) {
 	}
 	var degraded []string
 	for _, row := range rows {
-		if row[3] == "pipe|set" {
+		if row[3] == "pipe-set" {
 			degraded = row
 			break
 		}
 	}
 	if degraded == nil {
-		t.Fatal("report has no row for pipe|set")
+		t.Fatal("report has no row for pipe-set")
 	}
 	for _, column := range []int{7, 10, 13, 16, 19} {
 		if degraded[column] != "degraded: embed-call-failed" {
@@ -1110,7 +1110,7 @@ func TestRun_RendersSystemColumnAndRetrieveMs(t *testing.T) {
 		}
 	}
 
-	const pipeSet = "margherita|docs"
+	const pipeSet = "margherita-docs"
 	writeHarnessFile(t, filepath.Join(projectsDir, "lanes.yaml"), fmt.Sprintf(`lanes:
   - id: spec-conformance
     enabled: true
@@ -1312,7 +1312,7 @@ Delivery checklist records searchable vocabulary.
 		}
 	}
 
-	if !strings.Contains(report, `margherita\|docs`) {
+	if !strings.Contains(report, `margherita-docs`) {
 		t.Errorf("report does not contain escaped set name for %q", pipeSet)
 	}
 

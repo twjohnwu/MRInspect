@@ -372,6 +372,16 @@ func collectResources(ctx context.Context, input ComposeInput, sets []resources.
 // symlinks, and further to the projects directory under that root.
 func resolveTemplatePath(declaration Lane) (string, error) {
 	root := declaration.root
+	if declaration.projectsDir != "" {
+		// An operator-set projects directory is the only root: the declared
+		// projects/ prefix maps onto it and nothing is read from the working
+		// directory.
+		template, err := pathconfine.MapProjectsPath(declaration.projectsDir, declaration.Template)
+		if err != nil {
+			return "", err
+		}
+		return pathconfine.Resolve(declaration.projectsDir, template)
+	}
 	if root == "" {
 		root = "."
 	}

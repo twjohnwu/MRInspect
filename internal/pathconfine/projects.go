@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"strings"
 )
 
 // CheckProjectsDir reports whether the projects directory dir may be read.
@@ -22,4 +23,23 @@ func CheckProjectsDir(root, dir string) error {
 		return fmt.Errorf("projects directory: %w", err)
 	}
 	return nil
+}
+
+// ErrNotUnderProjects reports a declared path that does not start with the
+// projects/ prefix while the projects directory is an absolute, operator-set
+// one (see MapProjectsPath).
+var ErrNotUnderProjects = errors.New("path does not start with projects/")
+
+// MapProjectsPath maps a path declared in a lanes or resources file onto the
+// operator-set absolute projects directory dir: the declaration is cleaned,
+// must start with projects/ (a leading ./ is cleaned away), and the rest is
+// joined to dir. Anything else, an absolute or parent-relative path included,
+// yields ErrNotUnderProjects. The result still needs confining to dir at read
+// time, since its tail can hold symlinks.
+func MapProjectsPath(dir, declared string) (string, error) {
+	rest, ok := strings.CutPrefix(filepath.Clean(declared), "projects"+string(filepath.Separator))
+	if !ok || rest == "" {
+		return "", ErrNotUnderProjects
+	}
+	return filepath.Join(dir, rest), nil
 }

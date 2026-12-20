@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"regexp"
 
 	"gopkg.in/yaml.v3"
 	"mrinspect/internal/pathconfine"
@@ -53,8 +54,11 @@ type Lane struct {
 	Model     string
 
 	// root is the repository root the lane was loaded from; Compose confines
-	// the template to it.
+	// the template to it. With an absolute projectsDir it is that directory.
 	root string
+	// projectsDir is the operator-set absolute projects directory the lane was
+	// loaded from; empty for the default projects directory under root.
+	projectsDir string
 }
 
 // Registry is the ordered result of loading canonical and per-system lanes.
@@ -67,6 +71,15 @@ type Registry struct {
 // Overlay declarations replace canonical lanes by ID without changing their
 // positions; new overlay lanes append in declaration order (REQ-01).
 func Load(repoRoot, system string) (Registry, error) {
+	return LoadWithProjectsDir(repoRoot, "projects", system)
+}
+
+// LoadWithProjectsDir is Load for a configured projects directory. A relative
+// projectsDir keeps the layout Load documents. An absolute one was set by the
+// operator: lanes.yaml is read from it, a template declared as projects/...
+// is mapped onto it and confined to it, any other template is rejected, and
+// nothing is read from repoRoot.
+func LoadWithProjectsDir(repoRoot, projectsDir, system string) (Registry, error) {
 	root, err := filepath.Abs(repoRoot)
 	if err != nil {
 		return Registry{}, fmt.Errorf("Load: resolve repo root: %w", err)
@@ -76,10 +89,17 @@ func Load(repoRoot, system string) (Registry, error) {
 		return Registry{}, fmt.Errorf("Load: system name %q must be a relative path inside the projects directory", system)
 	}
 
-	if err := pathconfine.CheckProjectsDir(root, "projects"); err != nil {
-		return Registry{}, fmt.Errorf("Load: %w", err)
+	operatorDir := ""
+	if filepath.IsAbs(projectsDir) {
+		operatorDir = filepath.Clean(projectsDir)
+		root = operatorDir
+		projectsDir = operatorDir
+	} else {
+		if err := pathconfine.CheckProjectsDir(root, "projects"); err != nil {
+			return Registry{}, fmt.Errorf("Load: %w", err)
+		}
+		projectsDir = filepath.Join(root, "projects")
 	}
-	projectsDir := filepath.Join(root, "projects")
 
 	canonical, found, err := loadFile(projectsDir, filepath.Join(projectsDir, "lanes.yaml"))
 	if err != nil {
@@ -101,10 +121,15 @@ func Load(repoRoot, system string) (Registry, error) {
 	}
 
 	for i := range lanes {
-		if err := checkTemplate(root, lanes[i]); err != nil {
+		if operatorDir != "" {
+			if _, err := pathconfine.MapProjectsPath(operatorDir, lanes[i].Template); err != nil {
+				return Registry{}, errors.New("Load: a lane template must start with projects/ when the projects directory is absolute")
+			}
+		} else if err := checkTemplate(root, lanes[i]); err != nil {
 			return Registry{}, fmt.Errorf("Load: %w", err)
 		}
 		lanes[i].root = root
+		lanes[i].projectsDir = operatorDir
 	}
 
 	return Registry{Lanes: lanes}, nil
@@ -148,11 +173,18 @@ func loadFile(projectsDir, path string) ([]Lane, bool, error) {
 	return convertLanes(registry.Lanes), true, nil
 }
 
+// laneIDPattern is the plain token a lane ID must be. IDs come from the
+// checkout and are rendered into the review, so a rejected one is never echoed.
+var laneIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
 func validateLanes(lanes []fileLane) error {
 	ids := make(map[string]struct{}, len(lanes))
 	for _, lane := range lanes {
 		if len(lane.ID) == 0 {
 			return missingFieldError(lane.ID, "id")
+		}
+		if !laneIDPattern.MatchString(lane.ID) {
+			return errors.New("a lane id must match ^[a-z0-9][a-z0-9_-]{0,63}$")
 		}
 		if _, exists := ids[lane.ID]; exists {
 			return fmt.Errorf("duplicate lane id %q", lane.ID)

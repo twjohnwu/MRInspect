@@ -24,7 +24,7 @@ func (r *MRInspectReviewer) generateMultiReview(ctx context.Context, codeDiff st
 		return "", footerAggregation{}, nil, FindingsResult{}, fmt.Errorf("multi-lane project load failed: %w", err)
 	}
 
-	registry, err := lane.Load(r.multi.RepoRoot, loadedProject.SystemDirectory)
+	registry, err := lane.LoadWithProjectsDir(r.multi.RepoRoot, r.multi.ProjectsDir, loadedProject.SystemDirectory)
 	if err != nil || len(registry.Lanes) == 0 {
 		reason := "lanes configuration missing"
 		if err != nil {

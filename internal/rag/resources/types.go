@@ -13,10 +13,13 @@ type Set struct {
 	Name string
 	// Root is the repository root Paths were resolved against; full-mode reads
 	// are confined to it.
-	Root  string
-	Tags  []string
-	Mode  string
-	Paths []string
+	Root string
+	// ProjectsDir is the operator-set absolute projects directory the set was
+	// loaded from (then Root is that directory); empty for the default layout.
+	ProjectsDir string
+	Tags        []string
+	Mode        string
+	Paths       []string
 	// Include constrains indexed files to matching patterns (REQ-03 / T28).
 	Include []string
 	// Exclude removes matching files from indexing (REQ-03 / T28).

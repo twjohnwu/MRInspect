@@ -162,7 +162,7 @@ func main() {
 	v := validator.New(cfg)
 	registerRAGSources(cfg, v.GetProjectID(), v.GetTargetBranch())
 	repoRoot := "."
-	resourceRegistry := loadResourceRegistry(repoRoot, log)
+	resourceRegistry := loadResourceRegistry(repoRoot, cfg.Projects.Directory, log)
 	gitlabClient := gitlab.NewClient(cfg, log)
 
 	localFetcher := diff.NewLocalDiffFetcher(log)
@@ -187,7 +187,7 @@ func main() {
 
 	r := reviewer.New(cfg, gitlabClient, aiProvider, diffFetcher,
 		projectLoader, promptComposer, v, errHandler, log)
-	productionRAG, multiLane := newReviewRAG(repoRoot, resourceRegistry, modelLimits)
+	productionRAG, multiLane := newReviewRAG(repoRoot, cfg.Projects.Directory, resourceRegistry, modelLimits)
 	defer func() {
 		if err := productionRAG.Retriever.Close(); err != nil {
 			log.Warn("failed to clean up resolved RAG store", "error", err)
