@@ -8,6 +8,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"mrinspect/internal/logger"
 	"mrinspect/internal/reviewer"
 )
 
@@ -37,7 +38,8 @@ func (s *Server) reviewMR(ctx context.Context, in reviewMRInput) (*mcp.CallToolR
 		return failure[reviewMROutput](code, msg)
 	}
 	defer release()
-	r, err := newCallReviewer(s.deps, in.ProjectID, strconv.Itoa(in.MRIID), mode)
+	callLog := newCallLogger(s.deps, forceMCPSettings(s.deps.Cfg, mode))
+	r, err := newCallReviewerWithLogger(s.deps, in.ProjectID, strconv.Itoa(in.MRIID), mode, callLog)
 	if err != nil {
 		s.log.Error("review_mr failed", "code", codeInternalError, "stage", "setup", "error", err.Error())
 		return failure[reviewMROutput](codeInternalError, "the review could not be set up")
@@ -48,19 +50,27 @@ func (s *Server) reviewMR(ctx context.Context, in reviewMRInput) (*mcp.CallToolR
 	}
 	reviewCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	started := time.Now()
 	outcome, err := r.ReviewWithoutPosting(reviewCtx, mode)
+	result := codeOK
+	defer func() {
+		s.logCompletion(callLog, in, mode, result, time.Since(started))
+	}()
 
 	// A finished call wins over whatever the review returned, even a success.
 	if code, msg, done := contextFailure(ctx, reviewCtx); done {
+		result = code
 		s.log.Error("review_mr failed", "code", code, "stage", stageOf(err))
 		return failure[reviewMROutput](code, msg)
 	}
 	if err != nil {
 		code, msg := classify(err)
+		result = code
 		s.log.Error("review_mr failed", "code", code, "stage", stageOf(err), "error", err.Error())
 		return failure[reviewMROutput](code, msg)
 	}
 	if len(outcome.ReviewText) > maxReviewTextBytes {
+		result = codeReviewFailed
 		s.log.Error("review_mr failed", "code", codeReviewFailed, "stage", "result", "bytes", len(outcome.ReviewText))
 		return failure[reviewMROutput](codeReviewFailed, msgReviewTooLarge)
 	}
@@ -72,6 +82,18 @@ func (s *Server) reviewMR(ctx context.Context, in reviewMRInput) (*mcp.CallToolR
 		ReviewID: id, ProjectID: in.ProjectID, MRIID: in.MRIID, HeadSHA: outcome.HeadSHA,
 		Mode: mode, ReviewText: outcome.ReviewText, Findings: findingsSummary(outcome.Findings),
 	}, nil
+}
+
+// codeOK is the result field of the completion log for a successful review.
+const codeOK = "ok"
+
+// logCompletion writes the per-call completion log (REQ-03 / S-21): the call's
+// own step and API-call counts, never the diff, the reply or a token.
+func (s *Server) logCompletion(callLog *logger.Logger, in reviewMRInput, mode, result string, took time.Duration) {
+	m := callLog.MetricsSnapshot()
+	s.log.Info("review_mr finished",
+		"project_id", in.ProjectID, "mr_iid", in.MRIID, "mode", mode, "result", result,
+		"steps", len(m.Steps), "apiCalls", len(m.APICalls), "durationMs", took.Milliseconds())
 }
 
 // stageOf names the review stage a failure came from, for the log.
@@ -95,7 +117,7 @@ func (s *Server) checkReviewMRInput(in reviewMRInput) (mode, msg string) {
 		mode = modeSingle
 	case modeSingle, modeReflect:
 	case modeMulti:
-		if s.deps.MCP.ProjectID == "" || in.ProjectID != s.deps.MCP.ProjectID {
+		if !isStartupProject(s.deps, in.ProjectID) {
 			return "", "mode multi is only available for the startup project"
 		}
 	default:

@@ -45,13 +45,9 @@ func (v callValidator) GetMRIID() string        { return v.mrIID }
 func (v callValidator) GetSourceBranch() string { return "" }
 func (v callValidator) GetTargetBranch() string { return "" }
 
-// newCallReviewer builds the reviewer for one review_mr call from the forced
-// config, with its own logger, GitLab client and provider.
-func newCallReviewer(deps Deps, projectID, mrIID, mode string) (*reviewer.MRInspectReviewer, error) {
-	if deps.GitLabFor == nil || deps.ProviderFor == nil {
-		return nil, errors.New("GitLabFor and ProviderFor must be set")
-	}
-	cfg := forceMCPSettings(deps.Cfg, mode)
+// newCallLogger builds the logger of one review_mr call. It is created fresh
+// per call so its counters start at zero (REQ-03 / S-21).
+func newCallLogger(deps Deps, cfg config.Config) *logger.Logger {
 	level := slog.LevelInfo
 	if cfg.LogLevel == "debug" {
 		level = slog.LevelDebug
@@ -60,8 +56,23 @@ func newCallReviewer(deps Deps, projectID, mrIID, mode string) (*reviewer.MRInsp
 	if deps.LogWriter != nil {
 		w = deps.LogWriter
 	}
-	log := logger.NewWithWriter(level, cfg.MetricsFile, w)
+	return logger.NewWithWriter(level, cfg.MetricsFile, w)
+}
 
+// newCallReviewer builds the reviewer for one review_mr call from the forced
+// config, with its own logger, GitLab client and provider.
+func newCallReviewer(deps Deps, projectID, mrIID, mode string) (*reviewer.MRInspectReviewer, error) {
+	log := newCallLogger(deps, forceMCPSettings(deps.Cfg, mode))
+	return newCallReviewerWithLogger(deps, projectID, mrIID, mode, log)
+}
+
+// newCallReviewerWithLogger is newCallReviewer with the call's logger supplied
+// by the caller, which reads its counters when the call ends.
+func newCallReviewerWithLogger(deps Deps, projectID, mrIID, mode string, log *logger.Logger) (*reviewer.MRInspectReviewer, error) {
+	if deps.GitLabFor == nil || deps.ProviderFor == nil {
+		return nil, errors.New("GitLabFor and ProviderFor must be set")
+	}
+	cfg := forceMCPSettings(deps.Cfg, mode)
 	gc := deps.GitLabFor(cfg, log)
 	provider, err := deps.ProviderFor(cfg, log)
 	if err != nil {
@@ -75,6 +86,23 @@ func newCallReviewer(deps Deps, projectID, mrIID, mode string) (*reviewer.MRInsp
 	return r, nil
 }
 
-// wireStartupProject is the seam for the RAG and multi-lane dependencies,
-// which only the startup project gets (T9). Nothing is wired yet.
-func wireStartupProject(*reviewer.MRInspectReviewer, Deps, string) {}
+// isStartupProject reports whether projectID is the startup project. Without a
+// startup project nothing is.
+func isStartupProject(deps Deps, projectID string) bool {
+	return deps.MCP.ProjectID != "" && projectID == deps.MCP.ProjectID
+}
+
+// wireStartupProject gives the RAG and multi-lane dependencies to the reviewer
+// of the startup project only (REQ-03). Enrichment is never installed. A nil
+// dependency means "not configured".
+func wireStartupProject(r *reviewer.MRInspectReviewer, deps Deps, projectID string) {
+	if !isStartupProject(deps, projectID) {
+		return
+	}
+	if deps.RAGPath != nil {
+		r.SetRAGReviewPath(deps.RAGPath)
+	}
+	if deps.MultiLane != nil {
+		r.SetMultiLaneReviewPath(*deps.MultiLane)
+	}
+}
