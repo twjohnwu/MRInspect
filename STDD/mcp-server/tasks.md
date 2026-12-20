@@ -89,7 +89,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`。
 - Verification command: `go test ./internal/mcpserver/ -run 'TestReviewMR_RunsOneAtATimeAndHonoursCancel' -count=1 -race -v`
 
-## T9 `[ ]` `S-10,S-21` [MODIFY] RAG 只給啟動專案；每次呼叫各自的 log 統計
+## T9 `[wip]` `S-10,S-21` [MODIFY] RAG 只給啟動專案；每次呼叫各自的 log 統計
 
 - 檔案：`internal/mcpserver/wire.go`、`internal/mcpserver/review.go`、`internal/mcpserver/review_test.go`
 - RED：`TestReviewMR_RAGOnlyForStartupProjectAndNoEnrichment`（REQ-03 / S-10）、`TestServer_LogStatisticsAreScopedPerCall`（REQ-03 / S-21，用真的 `gitlab.Client` 連 `httptest` server）。另在 `TestReviewMR_UnavailableFindingsCarryNoCount` 補上 multi 的情況。不需要 stub：完成 log 與 multi 的接線都還不存在，RED 以斷言失敗收場。

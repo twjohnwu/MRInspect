@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -753,7 +755,431 @@ func TestReviewMR_UnavailableFindingsCarryNoCount(t *testing.T) {
 			t.Errorf("list_findings has key %q: %s", key, lraw)
 		}
 	}
-	// T9 adds the multi-mode case here, where every lane's AI call fails.
+
+	// The multi-mode case (S-08, second GIVEN): the startup project, a working
+	// directory with one enabled lane, a known token budget, and every lane's
+	// AI call failing.
+	t.Run("multi/every lane's AI call fails", func(t *testing.T) {
+		root := writeMultiLaneFixture(t, "standards")
+		cfg := fixtureConfig(t)
+		cfg.Projects = config.ProjectsConfig{
+			Directory:    filepath.Join(root, "projects"),
+			RegistryFile: filepath.Join(root, "registry.yaml"),
+		}
+		var mu sync.Mutex
+		var providers []*testfake.FakeProvider
+		gl := newFixtureGitLab()
+		deps := newTestDeps()
+		deps.Cfg = cfg
+		deps.MCP = Config{ProjectID: fixtureProjectID, BotUserIDs: []int{7}}
+		deps.MultiLane = &reviewer.MultiLaneReviewPath{
+			RepoRoot: root, ModelLimits: map[string]int{fixtureModel: 1_000_000},
+		}
+		deps.GitLabFor = func(config.Config, *logger.Logger) interfaces.IGitLabClient { return gl }
+		deps.ProviderFor = func(config.Config, *logger.Logger) (ai.Provider, error) {
+			p := &testfake.FakeProvider{DefaultResponse: testfake.ProviderResponse{Err: errors.New("lane AI call failed")}}
+			mu.Lock()
+			providers = append(providers, p)
+			mu.Unlock()
+			return p, nil
+		}
+
+		// The fixture is valid when the multi dependency is wired by hand: every
+		// lane fails, yet the review itself succeeds with unavailable findings.
+		r, err := newCallReviewer(deps, fixtureProjectID, strconv.Itoa(fixtureMRIID), "multi")
+		if err != nil {
+			t.Fatalf("newCallReviewer: %v", err)
+		}
+		r.SetMultiLaneReviewPath(*deps.MultiLane)
+		pctx, pcancel := context.WithTimeout(context.Background(), serverWait)
+		defer pcancel()
+		outcome, err := r.ReviewWithoutPosting(pctx, "multi")
+		if err != nil || outcome.Findings.Available {
+			t.Fatalf("fixture check: err=%v available=%v, want a success with unavailable findings", err, outcome.Findings.Available)
+		}
+		mu.Lock()
+		providers = nil
+		mu.Unlock()
+
+		srv, err := New(deps)
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		cs := connectServer(t, srv)
+
+		// WHEN review_mr runs in multi mode, then list_findings with the review id
+		res, out := callReviewMR(t, cs, map[string]any{"project_id": fixtureProjectID, "mr_iid": fixtureMRIID, "mode": "multi"})
+
+		// THEN review_mr is not a tool error and findings.available is false
+		if res.IsError {
+			t.Fatalf("review_mr is a tool error: %q", resultText(res))
+		}
+		if out.Findings.Available {
+			t.Errorf("findings.available = true, want false")
+		}
+		// AND the lane path ran: a provider call carried the lane template
+		mu.Lock()
+		laneCalls := 0
+		for _, p := range providers {
+			for _, c := range p.GenerateCalls() {
+				if strings.Contains(c.Prompt, multiLaneTemplatePrefix) {
+					laneCalls++
+				}
+			}
+		}
+		mu.Unlock()
+		if laneCalls == 0 {
+			t.Errorf("no AI call carried the lane template: the multi-lane path did not run")
+		}
+		// AND findings has no partial, count or items key
+		findings, ok := decodeStructured(t, res)["findings"].(map[string]any)
+		if !ok {
+			t.Fatalf("findings is not an object in %+v", res.StructuredContent)
+		}
+		for _, key := range []string{"partial", "count", "items"} {
+			if _, present := findings[key]; present {
+				t.Errorf("findings has key %q: %v", key, findings)
+			}
+		}
+		// AND list_findings answers no_structured_data without total_count and items
+		ctx, cancel := context.WithTimeout(context.Background(), serverWait)
+		defer cancel()
+		lres, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_findings", Arguments: map[string]any{"review_id": out.ReviewID}})
+		if err != nil {
+			t.Fatalf("list_findings: protocol error %v", err)
+		}
+		if lres.IsError {
+			t.Fatalf("list_findings is a tool error: %q", resultText(lres))
+		}
+		listed := decodeStructured(t, lres)
+		if listed["status"] != "no_structured_data" {
+			t.Errorf("list_findings status = %v, want no_structured_data", listed["status"])
+		}
+		for _, key := range []string{"total_count", "items"} {
+			if _, present := listed[key]; present {
+				t.Errorf("list_findings has key %q: %v", key, listed)
+			}
+		}
+	})
+}
+
+// multiLaneTemplatePrefix starts every lane template written by
+// writeMultiLaneFixture, so a prompt that carries it came from a lane.
+const multiLaneTemplatePrefix = "MCP-LANE-TEMPLATE::"
+
+// writeMultiLaneFixture writes a working directory with one enabled lane, the
+// default system project and a service registry, and returns its root. The
+// projects directory is root/projects and the registry file root/registry.yaml.
+func writeMultiLaneFixture(t *testing.T, laneID string) string {
+	t.Helper()
+	root := t.TempDir()
+	projectsDir := filepath.Join(root, "projects")
+	files := map[string]string{
+		filepath.Join(projectsDir, "_lanes", laneID+".tmpl.md"): multiLaneTemplatePrefix + laneID,
+		filepath.Join(projectsDir, "default", "system.yaml"):    "name: default\n",
+		filepath.Join(root, "registry.yaml"):                    "defaultSystem: default\n",
+		filepath.Join(projectsDir, "lanes.yaml"): fmt.Sprintf(
+			"lanes:\n  - id: %s\n    enabled: true\n    template: %q\n    intent: review %s\n    resources:\n      sets: []\n      tags: []\n",
+			laneID, filepath.Join(projectsDir, "_lanes", laneID+".tmpl.md"), laneID),
+	}
+	for path, content := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("create %s: %v", filepath.Dir(path), err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+	return root
+}
+
+// decodeStructured returns a tool result's structured content as a generic map.
+func decodeStructured(t *testing.T, res *mcp.CallToolResult) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatalf("marshal structured content: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	return m
+}
+
+// recordingRAGPath is a fake RAG review path that counts RetrieveForReview calls.
+type recordingRAGPath struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (p *recordingRAGPath) RetrieveForReview(context.Context, string) (reviewer.ReviewRAGState, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls++
+	return reviewer.ReviewRAGState{}, nil
+}
+
+func (p *recordingRAGPath) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls
+}
+
+// TestReviewMR_RAGOnlyForStartupProjectAndNoEnrichment covers REQ-03 / S-10.
+func TestReviewMR_RAGOnlyForStartupProjectAndNoEnrichment(t *testing.T) {
+	const startup, other = "100", "200"
+	// GIVEN the startup project 100, bot user 7, enrichment and incremental
+	// review both switched on in the process config, a fake RAG review path, and
+	// a fake GitLab whose MR already carries a review note with a state line
+	cfg := fixtureConfig(t)
+	cfg.Enrichment.Enabled = true
+	cfg.Incremental.Enabled = true
+	gl := newFixtureGitLab()
+	gl.DefaultListNotesResponse = testfake.ListNotesResponse{Notes: []gitlab.Note{{
+		ID: 1, Author: gitlab.Author{ID: 7},
+		Body: reviewer.ReviewNoteMarker + "\n" +
+			reviewer.FormatState(reviewer.State{SHA: "oldsha", Base: "basesha", Mode: "single", Round: 1}) + "\nold review",
+	}}}
+	rag := &recordingRAGPath{}
+	rec := &factoryRecorder{gl: gl, reply: fixtureReply}
+	deps := newTestDeps()
+	deps.Cfg = cfg
+	deps.MCP = Config{ProjectID: startup, BotUserIDs: []int{7}}
+	deps.RAGPath = rag
+	deps.GitLabFor = rec.gitLabFor
+	deps.ProviderFor = rec.providerFor
+	srv, err := New(deps)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	cs := connectServer(t, srv)
+	providerCalls := func() (generate, turns int) {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		for _, p := range rec.providers {
+			generate += p.GenerateCallCount()
+			turns += len(p.GenerateTurnCalls())
+		}
+		return generate, turns
+	}
+
+	// WHEN review_mr runs for project 100
+	res, _ := callReviewMR(t, cs, map[string]any{"project_id": startup, "mr_iid": fixtureMRIID})
+	if res.IsError {
+		t.Fatalf("review of the startup project is a tool error: %q", resultText(res))
+	}
+	ragAfterStartup := rag.count()
+	generateAfterStartup, turnsAfterStartup := providerCalls()
+
+	// THEN the fake RAG review path was called at least once
+	if ragAfterStartup < 1 {
+		t.Errorf("RAG calls while reviewing the startup project = %d, want at least 1", ragAfterStartup)
+	}
+	// AND the fake GitLab listed no notes and looked up no token user
+	if n := gl.ListNotesCallCount(); n != 0 {
+		t.Errorf("ListNotes calls during the startup review = %d, want 0", n)
+	}
+	if n := gl.CurrentUserCallCount(); n != 0 {
+		t.Errorf("CurrentUser calls during the startup review = %d, want 0", n)
+	}
+
+	// WHEN review_mr runs for project 200
+	res, _ = callReviewMR(t, cs, map[string]any{"project_id": other, "mr_iid": fixtureMRIID})
+	if res.IsError {
+		t.Fatalf("review of the other project is a tool error: %q", resultText(res))
+	}
+	generateAfterOther, turnsAfterOther := providerCalls()
+
+	// THEN the RAG call count did not grow during the review of project 200
+	if n := rag.count(); n != ragAfterStartup {
+		t.Errorf("RAG calls grew from %d to %d while reviewing another project", ragAfterStartup, n)
+	}
+	if generateAfterOther <= generateAfterStartup {
+		t.Errorf("AI calls %d -> %d: the review of project 200 did not reach the provider", generateAfterStartup, generateAfterOther)
+	}
+	// AND no GenerateTurn call happened in either review (enrichment is off)
+	if turnsAfterStartup != 0 || turnsAfterOther != 0 {
+		t.Errorf("GenerateTurn calls = %d after project 100, %d after project 200, want 0 and 0", turnsAfterStartup, turnsAfterOther)
+	}
+	if n := gl.ListNotesCallCount(); n != 0 {
+		t.Errorf("ListNotes calls after both reviews = %d, want 0", n)
+	}
+	if n := gl.CurrentUserCallCount(); n != 0 {
+		t.Errorf("CurrentUser calls after both reviews = %d, want 0", n)
+	}
+
+	// WHEN review_mr runs for project 200 with mode=multi, while the review
+	// permit is taken: a call that waited would hit the context deadline
+	srv.permit <- struct{}{}
+	t.Cleanup(func() { <-srv.permit })
+	mrCallsBefore := gl.GetMergeRequestCallCount()
+	providersBefore := len(rec.providers)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	mres, _, merr := srv.reviewMR(ctx, reviewMRInput{ProjectID: other, MRIID: fixtureMRIID, Mode: "multi"})
+
+	// THEN the result is an invalid_argument tool error, returned without waiting
+	if merr != nil {
+		t.Fatalf("multi on another project: protocol error %v", merr)
+	}
+	if mres == nil || !mres.IsError || !strings.HasPrefix(resultText(mres), "invalid_argument: ") {
+		t.Errorf("multi on another project = %+v, want an invalid_argument tool error", mres)
+	}
+	if ctx.Err() != nil {
+		t.Errorf("multi on another project waited for the review permit")
+	}
+	// AND neither GitLab nor the AI provider was called for it
+	if n := gl.GetMergeRequestCallCount(); n != mrCallsBefore {
+		t.Errorf("GitLab GetMergeRequest calls grew from %d to %d", mrCallsBefore, n)
+	}
+	rec.mu.Lock()
+	providersAfter := len(rec.providers)
+	rec.mu.Unlock()
+	if providersAfter != providersBefore {
+		t.Errorf("provider built %d times for the rejected call, want 0", providersAfter-providersBefore)
+	}
+	if g, turns := providerCalls(); g != generateAfterOther || turns != turnsAfterOther {
+		t.Errorf("AI calls grew to generate=%d turn=%d for the rejected call", g, turns)
+	}
+	if n := rag.count(); n != ragAfterStartup {
+		t.Errorf("RAG calls = %d after the rejected call, want %d", n, ragAfterStartup)
+	}
+}
+
+// completionLogs returns the Info records of the log that carry both a
+// steps and an apiCalls field: the per-call completion logs.
+func completionLogs(log *syncBuffer) []map[string]any {
+	var recs []map[string]any
+	for _, line := range strings.Split(log.String(), "\n") {
+		var rec map[string]any
+		if json.Unmarshal([]byte(line), &rec) != nil || rec["level"] != "INFO" {
+			continue
+		}
+		_, hasSteps := rec["steps"]
+		_, hasCalls := rec["apiCalls"]
+		if hasSteps && hasCalls {
+			recs = append(recs, rec)
+		}
+	}
+	return recs
+}
+
+// TestServer_LogStatisticsAreScopedPerCall covers REQ-03 / S-21.
+func TestServer_LogStatisticsAreScopedPerCall(t *testing.T) {
+	// GIVEN a real GitLab client talking to an httptest server that answers
+	// both MRs identically: the MR, its changes and an empty note list
+	base := newFixtureGitLab()
+	var mu sync.Mutex
+	var requested []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requested = append(requested, r.URL.Path)
+		mu.Unlock()
+		rest, ok := strings.CutPrefix(r.URL.Path, "/api/v4/projects/"+fixtureProjectID+"/merge_requests/")
+		iid, tail, _ := strings.Cut(rest, "/")
+		n, convErr := strconv.Atoi(iid)
+		if !ok || convErr != nil {
+			http.NotFound(w, r)
+			return
+		}
+		var body any
+		switch tail {
+		case "":
+			mr := base.DefaultMergeRequestResponse.MergeRequest
+			mr.IID = n
+			body = mr
+		case "changes":
+			body = base.DefaultMRChangesResponse.Changes
+		case "notes":
+			body = []gitlab.Note{}
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(body); err != nil {
+			t.Errorf("encode fake GitLab response: %v", err)
+		}
+	}))
+	t.Cleanup(ts.Close)
+
+	cfg := fixtureConfig(t)
+	cfg.GitLabToken = "test-token"
+	cfg.GitLabAPIBase = ts.URL + "/api/v4"
+	cfg.API.TimeoutMs = 5000
+	rec := &factoryRecorder{reply: fixtureReply}
+	logs := &syncBuffer{}
+	deps := newTestDeps()
+	deps.Cfg = cfg
+	deps.MCP = Config{BotUserIDs: []int{7}}
+	deps.LogWriter = logs
+	deps.GitLabFor = func(c config.Config, l *logger.Logger) interfaces.IGitLabClient { return gitlab.NewClient(c, l) }
+	deps.ProviderFor = rec.providerFor
+	srv, err := New(deps)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	cs := connectServer(t, srv)
+
+	// WHEN review_mr (first MR), review_history and review_mr (second MR) run in order
+	first, _ := callReviewMR(t, cs, map[string]any{"project_id": fixtureProjectID, "mr_iid": fixtureMRIID})
+	if first.IsError {
+		t.Fatalf("first review_mr is a tool error: %q", resultText(first))
+	}
+	hctx, hcancel := context.WithTimeout(context.Background(), serverWait)
+	defer hcancel()
+	// review_history is not implemented until T11: its result is not asserted,
+	// only that it ran between the two reviews.
+	if _, err := cs.CallTool(hctx, &mcp.CallToolParams{Name: "review_history",
+		Arguments: map[string]any{"project_id": fixtureProjectID, "mr_iid": fixtureMRIID}}); err != nil {
+		t.Fatalf("review_history: protocol error %v", err)
+	}
+	second, _ := callReviewMR(t, cs, map[string]any{"project_id": fixtureProjectID, "mr_iid": fixtureMRIID + 1})
+	if second.IsError {
+		t.Fatalf("second review_mr is a tool error: %q", resultText(second))
+	}
+
+	// the fake GitLab saw requests for both MRs
+	mu.Lock()
+	seen := strings.Join(requested, " ")
+	mu.Unlock()
+	for _, iid := range []int{fixtureMRIID, fixtureMRIID + 1} {
+		want := fmt.Sprintf("/merge_requests/%d", iid)
+		if !strings.Contains(seen, want) {
+			t.Errorf("fake GitLab saw no request for %s; requests: %s", want, seen)
+		}
+	}
+
+	// THEN each review_mr wrote one completion log with steps and apiCalls
+	recs := completionLogs(logs)
+	if len(recs) != 2 {
+		t.Fatalf("completion logs with steps and apiCalls = %d, want 2 (one per review_mr); log:\n%s", len(recs), logs.String())
+	}
+	num := func(rec map[string]any, key string) float64 {
+		v, ok := rec[key].(float64)
+		if !ok {
+			t.Errorf("completion log field %q = %v, want a number", key, rec[key])
+		}
+		return v
+	}
+	firstSteps, firstCalls := num(recs[0], "steps"), num(recs[0], "apiCalls")
+	secondSteps, secondCalls := num(recs[1], "steps"), num(recs[1], "apiCalls")
+	// AND the first call's apiCalls is above 0 (and so are its steps, so that
+	// the equality below is not 0 == 0)
+	if firstCalls <= 0 {
+		t.Errorf("first completion log apiCalls = %v, want > 0", firstCalls)
+	}
+	if firstSteps <= 0 {
+		t.Errorf("first completion log steps = %v, want > 0", firstSteps)
+	}
+	// AND the second call's steps and apiCalls equal the first's
+	if secondSteps != firstSteps {
+		t.Errorf("steps: first %v, second %v, want equal (statistics must not accumulate)", firstSteps, secondSteps)
+	}
+	if secondCalls != firstCalls {
+		t.Errorf("apiCalls: first %v, second %v, want equal (statistics must not accumulate)", firstCalls, secondCalls)
+	}
 }
 
 // gateProvider is an AI provider that ignores cancellation: every Generate
