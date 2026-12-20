@@ -25,7 +25,7 @@ language: zh-TW
 - 停止條件：`make vuln` 回報可達的弱點時停下回報，不繼續。第（1）或（2）項的結果是「否」時也停下回報：T8 的排隊設計依賴這兩項。
 - Verification command: `go test ./internal/mcpserver/ -run 'TestSDKSmoke' -count=1 -v && make vuln`
 
-## T2 `[ ]` `S-19` [MODIFY] GitLab 錯誤帶狀態碼；有上限的列 note
+## T2 `[wip]` `S-19` [MODIFY] GitLab 錯誤帶狀態碼；有上限的列 note
 
 - 檔案：`internal/gitlab/client.go`（`getJSON` :199、`ListNotes` :129、`writeJSON` :231、`doWithRetry` :259）、`internal/interfaces/interfaces.go`（`IGitLabClient` :13-23）、`internal/testfake/gitlab_client.go`、`internal/reviewer/reviewer_test.go`（`fakeGitLab` :517 補一個 `ListNotesBounded`，否則 reviewer 的測試無法編譯）、`internal/gitlab/client_status_test.go`（NEW）
 - RED：`TestClient_ErrorsExposeHTTPStatus`（REQ-08 / S-19）：假 HTTP server 回 404、403、每次都 500；讀 MR 與列 note 各測一次；`errors.As` 取得狀態碼；`Error()` 字串等於測試內寫死的既有字串。同檔另加 `TestClient_ListNotesBoundedStopsAtLimit`（REQ-05 的 client 端）：回應累計超過上限時 `errors.Is(err, ErrNotesTooLarge)` 成立，未超過時結果等於 `ListNotes`；`ListNotesBounded` 遇到 404 時 `errors.As` 取得狀態碼 404；連不上 server、回應不是 JSON、超過頁數上限時 `errors.As` 取得 `RequestError`。stub：`StatusError`、`RequestError` 型別、`ErrNotesTooLarge`、回傳 `nil, nil` 的 `ListNotesBounded`。

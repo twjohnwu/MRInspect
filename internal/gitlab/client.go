@@ -304,3 +304,28 @@ func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Resp
 	}
 	return nil, fmt.Errorf("gitlab: exceeded retry attempts for %s", req.URL.Path)
 }
+
+// StatusError is returned when GitLab answers with an HTTP status of 400 or above.
+type StatusError struct {
+	Status int
+}
+
+func (e StatusError) Error() string { return "" }
+
+// RequestError is returned when no usable HTTP response was obtained.
+type RequestError struct {
+	Err error
+}
+
+func (e RequestError) Error() string { return "" }
+
+func (e RequestError) Unwrap() error { return e.Err }
+
+// ErrNotesTooLarge is returned when a bounded note listing exceeds its byte limit.
+var ErrNotesTooLarge = errors.New("gitlab: note responses exceed size limit")
+
+// ListNotesBounded lists notes like ListNotes but stops once the cumulative
+// response bytes exceed maxBytes.
+func (c *Client) ListNotesBounded(ctx context.Context, projectID, mrIID string, maxBytes int64) ([]Note, error) {
+	return nil, nil
+}
