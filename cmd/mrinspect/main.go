@@ -35,6 +35,10 @@ func main() {
 
 	ctx := context.Background()
 	path, args := ragcmd.Dispatch(os.Args[1:])
+	if path == ragcmd.PathMCP {
+		fmt.Fprintln(os.Stderr, "mcp: not implemented")
+		os.Exit(1)
+	}
 	if path == ragcmd.PathIndex {
 		cfg, err := config.LoadForIndex()
 		if err != nil {
