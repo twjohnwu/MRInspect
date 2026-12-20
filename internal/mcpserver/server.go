@@ -210,10 +210,6 @@ func notImplemented[Out any]() (*mcp.CallToolResult, Out, error) {
 	return toolError(codeInternalError, "not implemented"), zero, nil
 }
 
-func (s *Server) reviewMR(context.Context, reviewMRInput) (*mcp.CallToolResult, reviewMROutput, error) {
-	return notImplemented[reviewMROutput]()
-}
-
 func (s *Server) reviewHistory(context.Context, reviewHistoryInput) (*mcp.CallToolResult, reviewHistoryOutput, error) {
 	return notImplemented[reviewHistoryOutput]()
 }

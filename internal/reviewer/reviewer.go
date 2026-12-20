@@ -249,8 +249,7 @@ func (r *MRInspectReviewer) Run(ctx context.Context) {
 		r.postErrorComment(ctx, err, stage)
 		return
 	}
-	footer.droppedFiles = dropPaths(fetched.dropped)
-	footer.unavailableFiles = dropPaths(fetched.unavailable)
+	footer = fetched.annotate(footer)
 
 	postFooter := r.ragFooterWithAggregation(footer)
 	if plan != nil {
@@ -266,6 +265,14 @@ func (r *MRInspectReviewer) Run(ctx context.Context) {
 	}
 
 	r.log.Info("review posted successfully", "mr", r.mrIID, "project", r.projectID)
+}
+
+// annotate records the files the diff fetch dropped or could not obtain on
+// footer, so the review footer discloses them.
+func (f fetchedDiff) annotate(footer footerAggregation) footerAggregation {
+	footer.droppedFiles = dropPaths(f.dropped)
+	footer.unavailableFiles = dropPaths(f.unavailable)
+	return footer
 }
 
 func (r *MRInspectReviewer) generateReviewForMode(ctx context.Context, codeDiff string, changes []gitlab.Change, mr gitlab.MergeRequest) (string, footerAggregation, generationStatus, error) {
@@ -662,11 +669,17 @@ func (r *MRInspectReviewer) withFindingsBlock(body string, res FindingsResult) s
 	return out
 }
 
+// sanitizedContent is the review text exactly as it sits in a posted note,
+// between the marker line and the findings block line.
+func (r *MRInspectReviewer) sanitizedContent(content, footer string) string {
+	return r.validator.SanitizeInput(content + footer)
+}
+
 // postReviewWithFindings posts the review note carrying the findings block.
 func (r *MRInspectReviewer) postReviewWithFindings(ctx context.Context, content, footer string, res FindingsResult) error {
 	// Preserve the existing content/footer sanitization byte-for-byte, then add
 	// the stable HTML marker so the sanitizer cannot escape it.
-	safe := r.withFindingsBlock(ReviewNoteMarker+"\n"+r.validator.SanitizeInput(content+footer), res)
+	safe := r.withFindingsBlock(ReviewNoteMarker+"\n"+r.sanitizedContent(content, footer), res)
 	currentUser, currentErr := r.gitlab.CurrentUser(ctx)
 	if currentErr != nil {
 		r.log.Warn("failed to get current GitLab user; falling back to PostNote", "error", currentErr)

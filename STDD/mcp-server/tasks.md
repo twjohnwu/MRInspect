@@ -62,7 +62,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`。
 - Verification command: `go test ./internal/mcpserver/ -run 'TestStore_KeepsNewest32' -count=1 -v`
 
-## T6 `[wip]` `S-06,S-11` [MODIFY] `review_mr` 成功路徑
+## T6 `[x]` `S-06,S-11` [MODIFY] `review_mr` 成功路徑
 
 - 檔案：`internal/reviewer/nopost.go`（NEW）、`internal/reviewer/reviewer.go`（`postReviewWithFindings` :666 抽出 `sanitizedContent`）、`internal/mcpserver/wire.go`（NEW）、`internal/mcpserver/review.go`（NEW）、`internal/mcpserver/server.go`、`internal/mcpserver/review_test.go`（NEW）。共 6 個檔案，超過一般的 5 個：`server.go` 只是把處理函式搬走，另外五個缺一個測試就無法通過。
 - RED：`TestReviewMR_ReturnsTextAndFindingsWithoutPosting`（REQ-03 / S-06）、`TestReviewMR_TextMatchesPostedNoteBody`（REQ-03 / S-11；比對時從 note body 去掉第一行的 marker 與結尾的「換行加 findings 區塊行」）。S-06 的測試把 `MRI_AI_LOG_DIR` 對應的設定值設為一個暫存目錄，確認 `forceMCPSettings` 生效。stub：回傳零值的 `ReviewWithoutPosting`。
