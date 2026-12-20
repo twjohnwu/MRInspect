@@ -80,7 +80,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`；`go test ./internal/diffbudget/ ./internal/reviewer/ -count=1` 全綠。
 - Verification command: `go test ./internal/mcpserver/ -run 'TestReviewMR_FailuresReturnCodesAndNeverPost|TestReviewMR_UnavailableFindingsCarryNoCount' -count=1 -v`
 
-## T8 `[ ]` `S-09` [MODIFY] 一次只跑一個審查
+## T8 `[wip]` `S-09` [MODIFY] 一次只跑一個審查
 
 - 檔案：`internal/mcpserver/review.go`、`internal/mcpserver/review_test.go`
 - RED：`TestReviewMR_RunsOneAtATimeAndHonoursCancel`（REQ-03 / S-09）。測試內自備一個不理會取消的 provider。stub：`Server.waiting()` 回 0。

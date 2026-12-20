@@ -109,3 +109,8 @@ func findingsSummary(res reviewer.FindingsResult) reviewFindings {
 	partial, count := res.Partial, len(items)
 	return reviewFindings{Available: true, Partial: &partial, Count: &count, Items: items}
 }
+
+// waiting is the number of review_mr calls queued for the review permit.
+func (s *Server) waiting() int {
+	return 0
+}

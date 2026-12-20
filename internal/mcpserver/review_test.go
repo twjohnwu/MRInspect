@@ -755,3 +755,256 @@ func TestReviewMR_UnavailableFindingsCarryNoCount(t *testing.T) {
 	}
 	// T9 adds the multi-mode case here, where every lane's AI call fails.
 }
+
+// gateProvider is an AI provider that ignores cancellation: every Generate
+// call records its arrival and then blocks until the test closes release.
+type gateProvider struct {
+	release chan struct{}
+	reply   string
+
+	mu      sync.Mutex
+	entries int
+}
+
+func (g *gateProvider) Generate(_ context.Context, _ string, _ ai.GenerateOptions) (string, error) {
+	g.mu.Lock()
+	g.entries++
+	g.mu.Unlock()
+	<-g.release
+	return g.reply, nil
+}
+
+func (g *gateProvider) Name() string { return "gate" }
+
+// entered is the number of Generate calls that have started so far.
+func (g *gateProvider) entered() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.entries
+}
+
+// reviewCall is one review_mr handler call running in its own goroutine.
+type reviewCall struct {
+	cancel context.CancelFunc
+	done   chan reviewCallResult
+	got    bool
+	res    reviewCallResult
+}
+
+type reviewCallResult struct {
+	res *mcp.CallToolResult
+	out reviewMROutput
+	err error
+}
+
+// startReviewCall runs srv.reviewMR directly, as S-09 does; the call's
+// context is cancelled by call.cancel or, at the latest, by t.Cleanup.
+func startReviewCall(t *testing.T, srv *Server, wg *sync.WaitGroup) *reviewCall {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	c := &reviewCall{cancel: cancel, done: make(chan reviewCallResult, 1)}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		res, out, err := srv.reviewMR(ctx, reviewMRInput{ProjectID: fixtureProjectID, MRIID: fixtureMRIID})
+		c.done <- reviewCallResult{res: res, out: out, err: err}
+	}()
+	return c
+}
+
+// await waits up to d for the call's handler to return.
+func (c *reviewCall) await(d time.Duration) bool {
+	if c.got {
+		return true
+	}
+	select {
+	case c.res = <-c.done:
+		c.got = true
+	case <-time.After(d):
+	}
+	return c.got
+}
+
+// pollUntil reports whether cond became true before the deadline.
+func pollUntil(d time.Duration, cond func() bool) bool {
+	deadline := time.Now().Add(d)
+	for {
+		if cond() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// holds reports whether cond stays true for the whole window d.
+func holds(d time.Duration, cond func() bool) bool {
+	return !pollUntil(d, func() bool { return !cond() })
+}
+
+// infoLogsWith counts the Info records in the JSON log whose message
+// contains word (case-insensitive).
+func infoLogsWith(log *syncBuffer, word string) int {
+	n := 0
+	for _, line := range strings.Split(log.String(), "\n") {
+		var rec struct {
+			Level string `json:"level"`
+			Msg   string `json:"msg"`
+		}
+		if json.Unmarshal([]byte(line), &rec) == nil && rec.Level == "INFO" &&
+			strings.Contains(strings.ToLower(rec.Msg), word) {
+			n++
+		}
+	}
+	return n
+}
+
+// TestReviewMR_RunsOneAtATimeAndHonoursCancel covers REQ-03 / S-09.
+func TestReviewMR_RunsOneAtATimeAndHonoursCancel(t *testing.T) {
+	const (
+		settle = 150 * time.Millisecond // window for "nothing happens" checks
+		wait   = 2 * time.Second        // bound for every "something happens" check
+	)
+	// GIVEN a provider that holds every call until released and ignores cancellation
+	gate := &gateProvider{release: make(chan struct{}), reply: fixtureReply}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(gate.release) }) }
+	var wg sync.WaitGroup
+	// Cleanup order: calls are cancelled first (registered later, runs first),
+	// then the gate opens so no provider stays blocked, then the goroutines are joined.
+	t.Cleanup(func() {
+		release()
+		joined := make(chan struct{})
+		go func() { wg.Wait(); close(joined) }()
+		select {
+		case <-joined:
+		case <-time.After(5 * time.Second):
+			t.Errorf("review goroutines still blocked after release")
+		}
+	})
+
+	logs := &syncBuffer{}
+	deps := newTestDeps()
+	deps.Cfg = fixtureConfig(t)
+	deps.ReviewTimeout = 30 * time.Second
+	deps.LogWriter = logs
+	gl := newFixtureGitLab()
+	deps.GitLabFor = func(config.Config, *logger.Logger) interfaces.IGitLabClient { return gl }
+	deps.ProviderFor = func(config.Config, *logger.Logger) (ai.Provider, error) { return gate, nil }
+	srv, err := New(deps)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	// WHEN the first call is in progress
+	first := startReviewCall(t, srv, &wg)
+	if !pollUntil(5*time.Second, func() bool { return gate.entered() == 1 }) {
+		t.Fatalf("first review never reached the provider (entered=%d)", gate.entered())
+	}
+
+	// AND review_history is called: it does not wait for the running review
+	histDone := make(chan error, 1)
+	go func() {
+		hctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stop()
+		_, _, herr := srv.reviewHistory(hctx, reviewHistoryInput{ProjectID: fixtureProjectID, MRIID: fixtureMRIID})
+		histDone <- herr
+	}()
+	select {
+	case herr := <-histDone:
+		if herr != nil {
+			t.Errorf("review_history returned a protocol error: %v", herr)
+		}
+	case <-time.After(wait):
+		t.Errorf("review_history did not return while a review was running")
+	}
+
+	// AND a second and a third call are sent, each confirmed to be waiting
+	second := startReviewCall(t, srv, &wg)
+	if !pollUntil(wait, func() bool { return srv.waiting() == 1 }) {
+		t.Errorf("after the second call: waiting() = %d, want 1", srv.waiting())
+	}
+	third := startReviewCall(t, srv, &wg)
+	if !pollUntil(wait, func() bool { return srv.waiting() == 2 }) {
+		t.Errorf("after the third call: waiting() = %d, want 2", srv.waiting())
+	}
+	// THEN neither waiting call has started its review
+	if !holds(settle, func() bool { return gate.entered() == 1 }) {
+		t.Errorf("provider calls while the first review runs = %d, want 1", gate.entered())
+	}
+
+	// WHEN the second call is cancelled while it waits
+	second.cancel()
+	if !second.await(wait) {
+		t.Errorf("the cancelled waiting call did not return promptly")
+	} else {
+		// THEN it returns cancelled, without the provider ever being called for it
+		if second.res.err != nil {
+			t.Errorf("second call: protocol error %v", second.res.err)
+		} else if r := second.res.res; r == nil || !r.IsError || !strings.HasPrefix(resultText(r), "cancelled: ") {
+			t.Errorf("second call result = %+v, want a cancelled tool error", r)
+		}
+		// AND an Info log records that it was cancelled while waiting
+		if n := infoLogsWith(logs, "cancel"); n != 1 {
+			t.Errorf("Info logs about a cancelled wait = %d, want 1; log:\n%s", n, logs.String())
+		}
+	}
+	if !pollUntil(wait, func() bool { return srv.waiting() == 1 }) {
+		t.Errorf("after the second call was cancelled: waiting() = %d, want 1 (the third)", srv.waiting())
+	}
+	// AND before release the third review has made no AI call
+	if !holds(settle, func() bool { return gate.entered() == 1 }) {
+		t.Errorf("provider calls before release = %d, want 1 (the first only)", gate.entered())
+	}
+
+	// WHEN the first call is cancelled while its review is still running
+	first.cancel()
+	// THEN it still holds the permit: its handler has not returned and the third has not started
+	if first.await(settle) {
+		t.Errorf("first handler returned before its review function did")
+	}
+	if !holds(settle, func() bool { return gate.entered() == 1 && srv.waiting() == 1 }) {
+		t.Errorf("after cancelling the running review: provider calls = %d, waiting() = %d, want 1 and 1",
+			gate.entered(), srv.waiting())
+	}
+
+	// WHEN the provider is released
+	release()
+	for name, c := range map[string]*reviewCall{"first": first, "second": second, "third": third} {
+		if !c.await(5 * time.Second) {
+			t.Errorf("%s call did not return after release", name)
+		}
+	}
+	// THEN the first returns cancelled
+	if first.got {
+		if first.res.err != nil {
+			t.Errorf("first call: protocol error %v", first.res.err)
+		} else if r := first.res.res; r == nil || !r.IsError || !strings.HasPrefix(resultText(r), "cancelled: ") {
+			t.Errorf("first call result = %+v, want a cancelled tool error", r)
+		}
+	}
+	// AND the third succeeds
+	if third.got {
+		if third.res.err != nil || third.res.res != nil && third.res.res.IsError || third.res.out.ReviewID == "" {
+			t.Errorf("third call = %+v, want a successful review", third.res)
+		}
+	}
+	// AND the provider was called for the first and the third review only
+	if n := gate.entered(); n != 2 {
+		t.Errorf("provider calls in total = %d, want 2 (first and third)", n)
+	}
+	// AND the store holds only the third's result
+	if n := srv.store.Len(); n != 1 {
+		t.Errorf("store holds %d reviews, want 1", n)
+	} else if third.got {
+		if _, ok := srv.store.Get(third.res.out.ReviewID); !ok {
+			t.Errorf("the stored review is not the third call's (%q)", third.res.out.ReviewID)
+		}
+	}
+	if n := srv.waiting(); n != 0 {
+		t.Errorf("waiting() after everything returned = %d, want 0", n)
+	}
+}
