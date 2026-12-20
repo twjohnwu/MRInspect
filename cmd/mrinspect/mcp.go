@@ -31,7 +31,7 @@ const (
 func runMCP(ctx context.Context, stderr io.Writer) int {
 	cfg, err := config.Load()
 	if err != nil {
-		fmt.Fprintf(stderr, "mcp: configuration error: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "mcp: configuration error: %v\n", err)
 		return 1
 	}
 	log := logger.NewWithWriter(logLevel(cfg), "", stderr)
@@ -40,7 +40,7 @@ func runMCP(ctx context.Context, stderr io.Writer) int {
 		return lookupTokenUser(ctx, cfg)
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "mcp: invalid configuration: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "mcp: invalid configuration: %v\n", err)
 		return 1
 	}
 	for _, w := range warns {
@@ -69,7 +69,7 @@ func runMCP(ctx context.Context, stderr io.Writer) int {
 	if mcpCfg.ProjectID != "" {
 		modelLimits, err := prompt.ModelLimitsFromEnv(cfg.ModelLimits)
 		if err != nil {
-			fmt.Fprintf(stderr, "mcp: model limits configuration error: %v\n", err)
+			_, _ = fmt.Fprintf(stderr, "mcp: model limits configuration error: %v\n", err)
 			return 1
 		}
 		const repoRoot = "."
@@ -85,12 +85,12 @@ func runMCP(ctx context.Context, stderr io.Writer) int {
 
 	srv, err := mcpserver.New(deps)
 	if err != nil {
-		fmt.Fprintf(stderr, "mcp: failed to create server: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "mcp: failed to create server: %v\n", err)
 		return 1
 	}
 	log.Info("mcp server starting", "transport", "stdio", "startup_project", mcpCfg.ProjectID != "")
 	if err := srv.Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil && !errors.Is(err, io.EOF) {
-		fmt.Fprintf(stderr, "mcp: server error: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "mcp: server error: %v\n", err)
 		return 1
 	}
 	return 0

@@ -52,7 +52,7 @@ func newCallLogger(deps Deps, cfg config.Config) *logger.Logger {
 	if cfg.LogLevel == "debug" {
 		level = slog.LevelDebug
 	}
-	var w io.Writer = io.Discard
+	w := io.Discard
 	if deps.LogWriter != nil {
 		w = deps.LogWriter
 	}

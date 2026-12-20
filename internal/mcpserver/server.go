@@ -44,7 +44,7 @@ type Server struct {
 
 // New builds the server and registers the three tools.
 func New(deps Deps) (*Server, error) {
-	var w io.Writer = io.Discard
+	w := io.Discard
 	if deps.LogWriter != nil {
 		w = deps.LogWriter
 	}

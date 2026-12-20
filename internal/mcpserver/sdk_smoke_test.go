@@ -112,7 +112,10 @@ func TestSDKSmoke_ConcurrentCalls(t *testing.T) {
 	close(release)
 	for range 2 {
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil {
+				t.Logf("call returned error: %v", err)
+			}
 		case <-time.After(2 * smokeWait):
 			t.Log("a call did not return after release")
 		}
@@ -157,7 +160,8 @@ func TestSDKSmoke_CancelPropagates(t *testing.T) {
 	case <-time.After(smokeWait):
 	}
 	select {
-	case <-callDone:
+	case err := <-callDone:
+		t.Logf("RECORDED client call result after cancel: %v", err)
 	case <-time.After(2 * smokeWait):
 		t.Log("client call did not return after cancel")
 	}
