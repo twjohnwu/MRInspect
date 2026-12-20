@@ -160,7 +160,7 @@ sequenceDiagram
 - **`mcpserver` 的測試用真的 reviewer 加 `testfake`。** 這樣 S-06、S-11 驗到的是完整流程。只有 S-21 與 S-01 用真的 GitLab client 連假的 HTTP server。
 - **findings 區塊的型別與常數只有一份。** `mcpserver` 直接用 `reviewer` 匯出的 `BlockFinding`、`BlockPayload` 與常數，不另外定義，寫入與讀回才不會各走各的。
 - **`mcpserver` 自己寫的 log 只含專案 ID、MR IID、模式、錯誤碼、數量與耗時。** 不寫 diff、模型回覆、token 或 AI key。
-- **T4 的三個處理函式先放在 `server.go`。** T5、T6、T11 建立 `findings.go`、`review.go`、`history.go` 時再搬過去，所以這三個 task 的檔案清單都含 `server.go`。
+- **T4 的三個處理函式先放在 `server.go`。** T5、T6、T11 建立 `findings.go`、`review.go`、`history.go` 時再搬過去，所以這三個 task 的檔案清單都含 `server.go`。實作完成後三個處理函式分別在 `review.go`、`findings.go`、`history.go`。
 - **每個處理函式自己接住 panic。** T1 實測 SDK v1.9.1 不接 panic，handler 一 panic 整個 process 就結束。三個處理函式都經 `server.go` 的同一個包裝：`recover` 後寫一則 Error log（不含 panic 的值以外的資料），回 `internal_error`；`review_mr` 的許可照常歸還。
 - **SDK 的實際型別（T1 確認）。** 工具以 `mcp.AddTool[In, Out]` 註冊；`ReadOnlyHint` 是 `bool`，`DestructiveHint` 與 `OpenWorldHint` 是 `*bool`，要明確指到 `false` 或 `true`；工具錯誤以 `CallToolResult{IsError: true}` 回傳，文字由 `toolError` 組成。
 - **沒有引入設計模式。** 三個工具各一個處理函式，沒有重複結構需要抽象。

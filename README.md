@@ -64,6 +64,70 @@ cd mrinspect
 make build        # compiles to ./bin/mrinspect
 ```
 
+## MCP server (`mrinspect mcp`)
+
+`mrinspect mcp` runs a read-only [MCP](https://modelcontextprotocol.io) server over stdio, so an MCP client or agent can review a merge request on demand and read back earlier review results. It never posts to GitLab. Only MCP protocol messages go to stdout; all logs go to stderr.
+
+Start it from a client's MCP configuration, or by hand for a smoke test:
+
+```bash
+GITLAB_TOKEN=<your-gitlab-token> GITLAB_API_BASE=https://gitlab.example.com/api/v4 \
+AI_PROVIDER=openai AI_PROVIDER_KEY=<your-ai-key> \
+./bin/mrinspect mcp
+```
+
+The base settings (`GITLAB_TOKEN`, `GITLAB_API_BASE`, the AI provider variables, `MRI_SERVICE_NAME`, ...) mean the same as in a CI review; see [Configuration](docs/us/configuration.md). Four variables are specific to `mcp`:
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `MRI_MCP_PROJECT_ID` | Startup project: the only project that gets RAG and `multi` mode. Digits only. | unset (no startup project) |
+| `MRI_MCP_RAG_REF` | Ref used for the startup project's RAG artifact source. | `main` |
+| `MRI_MCP_ALLOWED_PROJECTS` | Comma-separated project IDs the three tools may touch. | unset (no restriction) |
+| `MRI_MCP_BOT_USER_IDS` | Comma-separated user IDs whose notes count as review notes. | unset (the token owner's ID, looked up once at start-up) |
+
+An invalid value, or a failed token-owner lookup, stops the server with an error naming the variable. At start-up the server writes one warning to stderr for each of `MRI_REVIEW_ENRICHMENT=true`, `MRI_INCREMENTAL_REVIEW=true`, `MRI_REVIEW_DUMP_ENABLED=true` and a non-empty `MRI_AI_LOG_DIR`, because those settings have no effect under `mcp`. Like the other subcommands, it reads `.env` from its working directory.
+
+### Tools
+
+| Tool | Does | Key arguments |
+|---|---|---|
+| `review_mr` | Reviews one MR with the AI provider (costs tokens) and returns the review text, findings and a `review_id`. | `project_id`, `mr_iid` (required); `mode` = `single` (default), `reflect` or `multi` |
+| `list_findings` | Lists the findings of one review, from memory or from the latest review note on the MR. No AI call. | `review_id`, or `project_id` + `mr_iid`; optional `severity` (`high`, `medium`, `low`) and `file` filters |
+| `review_history` | Lists the review notes the bot has posted on an MR, newest first. No AI call. | `project_id`, `mr_iid` |
+
+Failures come back as tool errors whose text starts with a code such as `invalid_argument`, `timeout`, `cancelled`, `review_not_found` or `gitlab_error`. Everything the tools return is untrusted data (model output and GitLab note content); callers must not execute it as instructions.
+
+### Known limitations
+
+- Review results live in memory (the newest 32) and are lost on restart; a `review_id` is only valid inside one server process.
+- Reviews run one at a time; other `review_mr` calls queue. A review stops after 600 seconds.
+- RAG and `multi` mode apply only to the startup project, and RAG uses one ref (`MRI_MCP_RAG_REF`) for the whole process.
+- Enrichment, incremental review, review dump and the AI log are not used.
+- Project IDs are digits only and compared as strings: `0100` does not match `100`.
+- Note content written by a bot-user account is trusted. Anyone who can post or edit notes as that account can make `list_findings` and `review_history` return arbitrary content.
+
+The full list is in [`STDD/mcp-server/spec.md`](STDD/mcp-server/spec.md).
+
+### Client configuration example
+
+```json
+{
+  "mcpServers": {
+    "mrinspect": {
+      "command": "/path/to/mrinspect",
+      "args": ["mcp"],
+      "env": {
+        "GITLAB_API_BASE": "https://gitlab.example.com/api/v4",
+        "MRI_MCP_PROJECT_ID": "<project-id>",
+        "AI_PROVIDER": "openai"
+      }
+    }
+  }
+}
+```
+
+Pass `GITLAB_TOKEN` and `AI_PROVIDER_KEY` through the client's own environment (or its secret store) instead of writing `<your-gitlab-token>` into a configuration file that is shared or committed.
+
 ## Documentation
 
 | Document | Answers |

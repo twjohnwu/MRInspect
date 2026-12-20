@@ -17,6 +17,7 @@ mrinspect/
 │   ├── config/       # Config struct, env var loading
 │   ├── diff/         # LocalDiffFetcher, APIDiffFetcher, FallbackDiffFetcher, ConvertChangesToDiff
 │   ├── gitlab/       # GitLab HTTP client (implements IGitLabClient)
+│   ├── mcpserver/    # `mrinspect mcp` stdio MCP server: review_mr, list_findings, review_history
 │   ├── lane/         # Ordered lane registry, composition, fan-out, merge, and rendering
 │   │   └── hunk/     # Changed-line lookup for rendered findings
 │   ├── project/      # YAML project loader (implements IProjectLoader)

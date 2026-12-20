@@ -134,7 +134,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`；`make lint-lane-ids` 通過。
 - Verification command: `go test ./cmd/mrinspect/ -run 'TestMCP_StdoutCarriesOnlyProtocolFrames' -count=1 -v`
 
-## T14 `[ ]` [INFRA] 文件與全套 gate
+## T14 `[x]` [INFRA] 文件與全套 gate
 
 - 原因：文件與整體檢查，沒有對應的 scenario。
 - 檔案：`README.md`（新增 `mrinspect mcp` 一節：用途、四個環境變數、三個工具、已知限制的摘要、MCP client 的設定範例）、`AGENTS.md`（子指令清單若有列出就補上）
@@ -172,18 +172,18 @@ flowchart LR
 
 ## Scenario 覆蓋
 
-- [ ] S-01 → T13
-- [ ] S-02 → T12
-- [ ] S-03、S-04 → T3
-- [ ] S-05 → T4
-- [ ] S-06、S-11 → T6
-- [ ] S-07、S-08 → T7
-- [ ] S-09 → T8
-- [ ] S-10、S-21 → T9
-- [ ] S-12 → T5
-- [ ] S-13、S-14、S-15 → T10
-- [ ] S-16、S-17 → T11
-- [ ] S-18 → T12
-- [ ] S-19 → T2
+- [x] S-01 → T13
+- [x] S-02 → T12
+- [x] S-03、S-04 → T3
+- [x] S-05 → T4
+- [x] S-06、S-11 → T6
+- [x] S-07、S-08 → T7
+- [x] S-09 → T8
+- [x] S-10、S-21 → T9
+- [x] S-12 → T5
+- [x] S-13、S-14、S-15 → T10
+- [x] S-16、S-17 → T11
+- [x] S-18 → T12
+- [x] S-19 → T2
 - [ ] S-20 → Manual verification checklist
-- [ ] 文件與全套 gate → T14
+- [x] 文件與全套 gate → T14
