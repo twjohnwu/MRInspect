@@ -16,7 +16,7 @@ language: zh-TW
 
 所有測試指令全機同時只跑一個（go test、build、lint、docker 都算）。
 
-## T1 `[ ]` [INFRA] 加入 MCP Go SDK 並確認可用
+## T1 `[x]` [INFRA] 加入 MCP Go SDK 並確認可用
 
 - 原因：純相依與編譯確認，沒有對應的 scenario。
 - 檔案：`go.mod`、`go.sum`、`internal/mcpserver/sdk_smoke_test.go`（NEW）
@@ -47,11 +47,11 @@ language: zh-TW
 
 - 檔案：`internal/mcpserver/server.go`（NEW）、`internal/mcpserver/errors.go`（NEW）、`internal/mcpserver/items.go`（NEW）、`internal/reviewer/findings_block.go`（MODIFY：`blockFinding`、`blockPayload`、`encodeFindingsBlock` 與三個常數改為匯出，新增 `BlockFindings`；名稱見 design-be.md「模組配置」）、`internal/mcpserver/server_test.go`（NEW）
 - RED：`TestServer_ListsThreeReadOnlyTools`（REQ-02 / S-05）。stub：`New` 回傳沒有註冊任何工具的 server。
-- GREEN：`Deps`、`New`；三個工具的輸入輸出 struct（必填欄位不加 `omitempty`，`items` 的型別是 `reviewer.BlockFinding`）、description 與 annotation 逐項照 spec REQ-02。`(*Server).Run`。三個處理函式先寫在 `server.go`，一律回 `internal_error`。錯誤碼常數與 `toolError`。`items.go` 的 `toItems` 與 `stripControl`。`findings_block.go` 只改名稱與抽出 `BlockFindings`，行為不變。這個 task 不加允許清單的檢查（留到 T12）。
+- GREEN：`Deps`、`New`；三個工具的輸入輸出 struct（必填欄位不加 `omitempty`，`items` 的型別是 `reviewer.BlockFinding`）、description 與 annotation 逐項照 spec REQ-02。`(*Server).Run`。三個處理函式先寫在 `server.go`，一律回 `internal_error`；註冊時都包上接住 panic 的包裝（design-be.md「關鍵設計決定」），並在 `server_test.go` 加 `TestServer_HandlerPanicReturnsInternalError`：處理函式 panic 時工具錯誤是 `internal_error`，下一次呼叫仍有回應。錯誤碼常數與 `toolError`。`items.go` 的 `toItems` 與 `stripControl`。`findings_block.go` 只改名稱與抽出 `BlockFindings`，行為不變。這個 task 不加允許清單的檢查（留到 T12）。
 - REFACTOR：SOLID＋DRY 檢查。
 - Spec re-check：`/stdd-lint`。
 - Spec re-check 另加：`go test ./internal/reviewer/ -count=1` 全綠（改名沒有改變行為）。
-- Verification command: `go test ./internal/mcpserver/ -run 'TestServer_ListsThreeReadOnlyTools' -count=1 -v`
+- Verification command: `go test ./internal/mcpserver/ -run 'TestServer_ListsThreeReadOnlyTools|TestServer_HandlerPanicReturnsInternalError' -count=1 -v`
 
 ## T5 `[ ]` `S-12` [NEW] 記憶體中的審查結果
 
