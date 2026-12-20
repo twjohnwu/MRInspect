@@ -107,7 +107,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`。
 - Verification command: `go test ./internal/mcpserver/ -run 'TestListFindings_DecodesBlockPerTable|TestListFindings_TrustsOnlyBotAuthors|TestListFindings_SourceAndFilters' -count=1 -v`
 
-## T11 `[wip]` `S-16,S-17` [NEW] `review_history`
+## T11 `[x]` `S-16,S-17` [NEW] `review_history`
 
 - 檔案：`internal/mcpserver/history.go`（NEW）、`internal/mcpserver/server.go`、`internal/mcpserver/findings.go`（挑審查 note 的函式改為兩個工具共用）、`internal/mcpserver/history_test.go`（NEW）
 - RED：`TestReviewHistory_ListsBotReviewNotes`（REQ-06 / S-16）、`TestReviewHistory_EmptyAndGitLabFailures`（REQ-06 / S-17，同時驗 `list_findings` 的三種失敗）。stub：處理函式回空的 `entries`。

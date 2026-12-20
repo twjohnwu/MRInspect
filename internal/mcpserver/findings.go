@@ -97,13 +97,14 @@ func (s *Server) listStoredFindings(in listFindingsInput) (*mcp.CallToolResult, 
 // listNoteFindings is the project_id with mr_iid source: the findings block of
 // the latest bot-written review note. It never builds or calls an AI provider.
 func (s *Server) listNoteFindings(ctx context.Context, in listFindingsInput) (*mcp.CallToolResult, listFindingsOutput, error) {
-	note, found, errRes := s.latestReviewNote(ctx, in.ProjectID, strconv.Itoa(in.MRIID))
+	notes, errRes := s.trustedReviewNotes(ctx, in.ProjectID, strconv.Itoa(in.MRIID))
 	if errRes != nil {
 		return failure[listFindingsOutput](errRes.code, errRes.msg)
 	}
-	if !found {
+	if len(notes) == 0 {
 		return nil, listFindingsOutput{Source: sourceNote, Status: statusNoReviewNote}, nil
 	}
+	note := notes[0] // newest: trustedReviewNotes sorts by ID descending
 	payload, reason := decodeFindingsBlock(note.Body)
 	if reason != "" {
 		s.log.Warn("review note has no readable findings block",
@@ -122,18 +123,19 @@ type noteFailure struct{ code, msg string }
 // zero: the 64 MiB production value (REQ-05).
 const defaultNoteByteLimit int64 = 64 << 20
 
-// latestReviewNote reads the notes of an MR with a per-call GitLab client (no
-// AI provider) and returns the bot-written review note with the largest ID.
-// Shared with review_history (T11).
-func (s *Server) latestReviewNote(ctx context.Context, projectID, mrIID string) (gitlab.Note, bool, *noteFailure) {
+// trustedReviewNotes reads the notes of an MR with a per-call GitLab client (no
+// AI provider) and returns every bot-written review note, largest ID first.
+// It is the one place that decides which notes are review notes; list_findings
+// takes the first, review_history lists all.
+func (s *Server) trustedReviewNotes(ctx context.Context, projectID, mrIID string) ([]gitlab.Note, *noteFailure) {
 	if s.deps.GitLabFor == nil {
-		return gitlab.Note{}, false, &noteFailure{codeInternalError, msgInternal}
+		return nil, &noteFailure{codeInternalError, msgInternal}
 	}
 	cfg := forceMCPSettings(s.deps.Cfg, s.deps.Cfg.ReviewMode)
 	gc := s.deps.GitLabFor(cfg, newCallLogger(s.deps, cfg))
 	botIDs, err := s.botUserIDs(ctx, gc)
 	if err != nil {
-		return gitlab.Note{}, false, newNoteFailure(ctx, err)
+		return nil, newNoteFailure(ctx, err)
 	}
 	limit := s.deps.NoteByteLimit
 	if limit == 0 {
@@ -141,10 +143,9 @@ func (s *Server) latestReviewNote(ctx context.Context, projectID, mrIID string) 
 	}
 	notes, err := gc.ListNotesBounded(ctx, projectID, mrIID, limit)
 	if err != nil {
-		return gitlab.Note{}, false, newNoteFailure(ctx, err)
+		return nil, newNoteFailure(ctx, err)
 	}
-	note, found := pickLatestReviewNote(notes, botIDs)
-	return note, found, nil
+	return selectReviewNotes(notes, botIDs), nil
 }
 
 // newNoteFailure maps a failed GitLab read to classifyNotes's code and message.
@@ -168,20 +169,17 @@ func (s *Server) botUserIDs(ctx context.Context, gc interfaces.IGitLabClient) ([
 	return []int{me.ID}, nil
 }
 
-// pickLatestReviewNote returns the note with the largest ID among those written
-// by one of botIDs whose first line is the review marker, whatever the list order.
-func pickLatestReviewNote(notes []gitlab.Note, botIDs []int) (gitlab.Note, bool) {
-	var best gitlab.Note
-	found := false
+// selectReviewNotes returns the notes written by one of botIDs whose first line
+// is the review marker, sorted by ID descending whatever the list order.
+func selectReviewNotes(notes []gitlab.Note, botIDs []int) []gitlab.Note {
+	var out []gitlab.Note
 	for _, n := range notes {
-		if !slices.Contains(botIDs, n.Author.ID) || !hasReviewMarker(n.Body) {
-			continue
-		}
-		if !found || n.ID > best.ID {
-			best, found = n, true
+		if slices.Contains(botIDs, n.Author.ID) && hasReviewMarker(n.Body) {
+			out = append(out, n)
 		}
 	}
-	return best, found
+	slices.SortFunc(out, func(a, b gitlab.Note) int { return b.ID - a.ID })
+	return out
 }
 
 // hasReviewMarker reports whether the first line of body, without a trailing

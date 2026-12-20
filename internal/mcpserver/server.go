@@ -208,13 +208,3 @@ type historyEntry struct {
 type reviewHistoryOutput struct {
 	Entries []historyEntry `json:"entries"`
 }
-
-// notImplemented is the placeholder every handler returns until its task lands.
-func notImplemented[Out any]() (*mcp.CallToolResult, Out, error) {
-	var zero Out
-	return toolError(codeInternalError, "not implemented"), zero, nil
-}
-
-func (s *Server) reviewHistory(context.Context, reviewHistoryInput) (*mcp.CallToolResult, reviewHistoryOutput, error) {
-	return notImplemented[reviewHistoryOutput]()
-}
