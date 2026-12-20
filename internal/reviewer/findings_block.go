@@ -7,23 +7,25 @@ import (
 )
 
 const (
-	// maxFindingsBlockLineBytes bounds the findings block line on its own.
-	maxFindingsBlockLineBytes = 262144
+	// FindingsBlockLineLimit is the byte limit of the findings block line on its own.
+	FindingsBlockLineLimit = 262144
 	// maxNoteBodyBytes bounds the whole note body with the block appended; it
 	// sits below GitLab's default 1048576-byte note limit.
 	maxNoteBodyBytes = 900000
 
-	findingsBlockOpen  = "<!-- mrinspect:findings v=1 "
-	findingsBlockClose = " -->"
+	// FindingsBlockOpen and FindingsBlockClose wrap the base64 payload on the
+	// block line.
+	FindingsBlockOpen  = "<!-- mrinspect:findings v=1 "
+	FindingsBlockClose = " -->"
 
 	omitLineTooLong = "line_too_long"
 	omitBodyTooLong = "body_too_long"
 	omitOpenFence   = "open_fence"
 )
 
-// blockFinding is the allowlisted serialization of one finding: nothing outside
+// BlockFinding is the allowlisted serialization of one finding: nothing outside
 // these fields can reach the block.
-type blockFinding struct {
+type BlockFinding struct {
 	Title      string   `json:"title"`
 	Severity   string   `json:"severity"`
 	Rationale  string   `json:"rationale"`
@@ -35,16 +37,18 @@ type blockFinding struct {
 	ReportedBy []string `json:"reportedBy"`
 }
 
-type blockPayload struct {
+// BlockPayload is the JSON document carried (base64-encoded) by a findings block.
+type BlockPayload struct {
 	Partial  bool           `json:"partial"`
-	Findings []blockFinding `json:"findings"`
+	Findings []BlockFinding `json:"findings"`
 }
 
-// encodeFindingsBlock renders res as one HTML-comment line holding base64 JSON.
-func encodeFindingsBlock(res FindingsResult) string {
-	payload := blockPayload{Partial: res.Partial, Findings: make([]blockFinding, 0, len(res.Findings))}
+// BlockFindings converts res.Findings to their allowlisted block form. The
+// result is never nil.
+func BlockFindings(res FindingsResult) []BlockFinding {
+	out := make([]BlockFinding, 0, len(res.Findings))
 	for _, f := range res.Findings {
-		payload.Findings = append(payload.Findings, blockFinding{
+		out = append(out, BlockFinding{
 			Title:      f.Title,
 			Severity:   string(f.Severity),
 			Rationale:  f.Rationale,
@@ -56,9 +60,15 @@ func encodeFindingsBlock(res FindingsResult) string {
 			ReportedBy: f.ReportedBy,
 		})
 	}
+	return out
+}
+
+// EncodeFindingsBlock renders res as one HTML-comment line holding base64 JSON.
+func EncodeFindingsBlock(res FindingsResult) string {
+	payload := BlockPayload{Partial: res.Partial, Findings: BlockFindings(res)}
 	// Marshal cannot fail: the payload holds only strings, bools, ints and slices.
 	raw, _ := json.Marshal(payload)
-	return findingsBlockOpen + base64.StdEncoding.EncodeToString(raw) + findingsBlockClose
+	return FindingsBlockOpen + base64.StdEncoding.EncodeToString(raw) + FindingsBlockClose
 }
 
 // appendFindingsBlock adds the findings block as the last line of body. It is
@@ -68,9 +78,9 @@ func appendFindingsBlock(body string, res FindingsResult) (out string, omitReaso
 	if !res.Available {
 		return body, "", 0, len(body)
 	}
-	block := encodeFindingsBlock(res)
+	block := EncodeFindingsBlock(res)
 	switch {
-	case len(block) > maxFindingsBlockLineBytes:
+	case len(block) > FindingsBlockLineLimit:
 		omitReason = omitLineTooLong
 	case len(body)+1+len(block) > maxNoteBodyBytes:
 		omitReason = omitBodyTooLong
