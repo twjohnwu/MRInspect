@@ -37,7 +37,7 @@ language: zh-TW
 ## T3 `[ ]` `S-03,S-04` [NEW] `mcp` 子指令的設定
 
 - 檔案：`internal/mcpserver/config.go`（NEW）、`internal/mcpserver/config_test.go`（NEW）
-- RED：`TestConfig_InvalidStartupIsRejected`（REQ-01 / S-03）、`TestConfig_RAGSourcesUseMCPSettings`（REQ-01 / S-04）。設定以注入的 `getenv` 讀取，token 使用者以注入的函式查詢，RAG 註冊以注入的函式進行；測試不改 process 的環境變數。stub：回傳零值的 `LoadConfig` 與空的 `RegisterRAGSources`（簽名見 design-be.md「模組配置」）。
+- RED：`TestConfig_InvalidStartupIsRejected`（REQ-01 / S-03）、`TestConfig_RAGSourcesUseMCPSettings`（REQ-01 / S-04）。設定以注入的 `lookupEnv func(string) (string, bool)` 讀取（要能區分沒設定與空字串），token 使用者以注入的函式查詢，RAG 註冊以注入的函式進行；測試不改 process 的環境變數。stub：回傳零值的 `LoadConfig` 與空的 `RegisterRAGSources`（簽名見 design-be.md「模組配置」）。
 - GREEN：`LoadConfig` 做四個變數的解析與驗證，沒設定 bot ID 時查一次 token 使用者，回傳四則 Warn；`RegisterRAGSources` 在有啟動專案時呼叫註冊函式一次，沒有時不呼叫。
 - REFACTOR：SOLID＋DRY 檢查。
 - Spec re-check：`/stdd-lint`。
