@@ -130,6 +130,7 @@ func main() {
 			os.Exit(1)
 		}
 		log := newCILogger(cfg, os.Stdout)
+		installDefaultLogger(log)
 		v := validator.New(cfg)
 		registerRAGSources(cfg, v.GetProjectID(), v.GetTargetBranch())
 		runOpts := []evalrun.RunOption{}
@@ -150,6 +151,7 @@ func main() {
 	}
 
 	log := newCILogger(cfg, os.Stdout)
+	installDefaultLogger(log)
 
 	aiProvider, err := ai.NewProvider(cfg, log)
 	if err != nil {
@@ -179,7 +181,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	projectLoader := project.NewLoader(cfg.Projects)
+	projectLoader := project.NewLoaderInRoot(cfg.Projects, repoRoot)
 	promptComposer := prompt.NewComposer()
 	errHandler := mrerrors.NewHandler(cfg, log)
 

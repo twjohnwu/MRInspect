@@ -39,10 +39,10 @@ func Load(repoRoot, system string) (Registry, error) {
 		return Registry{}, fmt.Errorf("Load: system name %q must be a relative path inside the projects directory", system)
 	}
 
-	projectsDir := filepath.Join(root, "projects")
-	if _, err := pathconfine.Resolve(root, projectsDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return Registry{}, fmt.Errorf("Load: projects directory: %w", err)
+	if err := pathconfine.CheckProjectsDir(root, "projects"); err != nil {
+		return Registry{}, fmt.Errorf("Load: %w", err)
 	}
+	projectsDir := filepath.Join(root, "projects")
 
 	canonical, found, err := loadFile(projectsDir, filepath.Join(projectsDir, "resources.yaml"))
 	if err != nil {
@@ -220,6 +220,8 @@ func resolvePath(repoRoot, declaredPath string) (string, string) {
 		switch {
 		case errors.Is(err, pathconfine.ErrEscapesRoot):
 			return "", "path escapes repository root"
+		case errors.Is(err, pathconfine.ErrSensitivePath):
+			return "", "path names a hidden or secret file"
 		case errors.Is(err, fs.ErrNotExist) && !hasDanglingSymlink(repoRoot, relative):
 			// A plain missing path stays accepted; it is confined again at read time.
 		default:

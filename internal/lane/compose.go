@@ -360,7 +360,7 @@ func collectResources(ctx context.Context, input ComposeInput, sets []resources.
 
 // resolveTemplatePath confines the lane template to the root recorded when the
 // lane was loaded (the working directory for lanes built by hand), following
-// symlinks.
+// symlinks, and further to the projects directory under that root.
 func resolveTemplatePath(declaration Lane) (string, error) {
 	root := declaration.root
 	if root == "" {
@@ -370,5 +370,12 @@ func resolveTemplatePath(declaration Lane) (string, error) {
 	if !filepath.IsAbs(template) {
 		template = filepath.Join(root, template)
 	}
-	return pathconfine.Resolve(root, template)
+	resolved, err := pathconfine.Resolve(root, template)
+	if err != nil {
+		return "", err
+	}
+	if _, err := pathconfine.Resolve(filepath.Join(root, "projects"), resolved); err != nil {
+		return "", fmt.Errorf("template must be inside the projects directory: %w", err)
+	}
+	return resolved, nil
 }

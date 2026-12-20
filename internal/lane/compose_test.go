@@ -36,12 +36,16 @@ func loadComposeResourceRegistry(t *testing.T, declarations string) resources.Re
 
 func composeTestInput(t *testing.T, lane Lane, terms []string, registry resources.Registry, diff string) ComposeInput {
 	t.Helper()
-	templatePath := filepath.Join(t.TempDir(), lane.ID+".tmpl.md")
+	root := t.TempDir()
+	templatePath := filepath.Join(root, "projects", lane.ID+".tmpl.md")
+	if err := os.MkdirAll(filepath.Dir(templatePath), 0o755); err != nil {
+		t.Fatalf("create lane template directory: %v", err)
+	}
 	if err := os.WriteFile(templatePath, []byte("STATIC-PREAMBLE-FOR-"+lane.ID), 0o644); err != nil {
 		t.Fatalf("write lane template: %v", err)
 	}
 	lane.Template = templatePath
-	lane.root = filepath.Dir(templatePath)
+	lane.root = root
 	return ComposeInput{
 		Lane:             lane,
 		Terms:            terms,

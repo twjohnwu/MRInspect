@@ -14,13 +14,23 @@ import (
 )
 
 type Loader struct {
+	root         string
 	projectsDir  string
 	registryFile string
 	sharedDir    string
 }
 
+// NewLoader builds a loader whose root is the working directory.
 func NewLoader(cfg config.ProjectsConfig) *Loader {
+	return NewLoaderInRoot(cfg, ".")
+}
+
+// NewLoaderInRoot builds a loader for a checkout rooted at root. A relative
+// projects directory (the default ./projects) must resolve inside root; an
+// absolute one was configured by the operator and is its own trusted root.
+func NewLoaderInRoot(cfg config.ProjectsConfig, root string) *Loader {
 	return &Loader{
+		root:         root,
 		projectsDir:  cfg.Directory,
 		registryFile: cfg.RegistryFile,
 		sharedDir:    cfg.SharedDir,
@@ -28,12 +38,18 @@ func NewLoader(cfg config.ProjectsConfig) *Loader {
 }
 
 func (l *Loader) IsAvailable() bool {
+	if err := pathconfine.CheckProjectsDir(l.root, l.projectsDir); err != nil {
+		return false
+	}
 	_, err1 := os.Stat(l.projectsDir)
 	_, err2 := os.Stat(l.registryFile)
 	return err1 == nil && err2 == nil
 }
 
 func (l *Loader) LoadProfile(serviceName, serviceType string) (LoadedProject, error) {
+	if err := pathconfine.CheckProjectsDir(l.root, l.projectsDir); err != nil {
+		return LoadedProject{}, fmt.Errorf("LoadProfile: %w", err)
+	}
 	registry, err := l.loadRegistry()
 	if err != nil {
 		return LoadedProject{}, fmt.Errorf("LoadProfile: registry: %w", err)
@@ -127,11 +143,25 @@ func (l *Loader) loadDocs(systemName, serviceType string) (shared, system []DocF
 	return shared, system
 }
 
+// configuredName renders dirPath relative to the projects directory (the
+// shared directory, a service-type directory or the system name), which comes
+// from configuration rather than from directory contents.
+func (l *Loader) configuredName(dirPath string) string {
+	rel, err := filepath.Rel(l.projectsDir, dirPath)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "<projects directory>"
+	}
+	return rel
+}
+
 // loadMDFiles reads the .md files directly inside dirPath. Every read is
 // confined to the projects directory, never to dirPath itself (a symlinked
 // shared, service-type or system directory must not become its own root); a
 // file that does not resolve inside it is skipped unread.
 func (l *Loader) loadMDFiles(dirPath string) []DocFile {
+	if err := pathconfine.CheckProjectsDir(l.root, l.projectsDir); err != nil {
+		return nil
+	}
 	entries, err := os.ReadDir(dirPath)
 	if err != nil {
 		return nil
@@ -148,7 +178,9 @@ func (l *Loader) loadMDFiles(dirPath string) []DocFile {
 	for _, name := range files {
 		path, err := pathconfine.Resolve(l.projectsDir, filepath.Join(dirPath, name))
 		if err != nil {
-			slog.Warn("skipped project doc outside configured directory", "directory", l.projectsDir, "file", name)
+			// Only the configured relative name is logged, never entry names
+			// found in a directory that may not be trusted.
+			slog.Warn("skipped project doc that is not readable inside the projects directory", "directory", l.configuredName(dirPath))
 			continue
 		}
 		data, err := os.ReadFile(path)

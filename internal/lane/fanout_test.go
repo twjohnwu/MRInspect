@@ -108,8 +108,11 @@ func fanoutTestInput(t *testing.T, lanes []Lane, provider ai.Provider, diff stri
 	t.Helper()
 	t.Setenv("MRI_PROMPT_BUDGET_FACTOR", "1")
 	templateDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(templateDir, "projects"), 0o755); err != nil {
+		t.Fatalf("create projects directory: %v", err)
+	}
 	for i := range lanes {
-		path := filepath.Join(templateDir, lanes[i].ID+".tmpl.md")
+		path := filepath.Join(templateDir, "projects", lanes[i].ID+".tmpl.md")
 		if err := os.WriteFile(path, []byte(fanoutTemplateMarker(lanes[i].ID)), 0o644); err != nil {
 			t.Fatalf("write lane template %q: %v", lanes[i].ID, err)
 		}

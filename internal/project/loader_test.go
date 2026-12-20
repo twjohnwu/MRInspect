@@ -10,11 +10,11 @@ import (
 func newTestLoader(t *testing.T) *Loader {
 	t.Helper()
 	dir := filepath.Join("..", "..", "projects")
-	return NewLoader(config.ProjectsConfig{
+	return NewLoaderInRoot(config.ProjectsConfig{
 		Directory:    dir,
 		RegistryFile: filepath.Join(dir, "registry.yaml"),
 		SharedDir:    filepath.Join(dir, "_shared"),
-	})
+	}, filepath.Join("..", ".."))
 }
 
 func TestIsAvailable(t *testing.T) {

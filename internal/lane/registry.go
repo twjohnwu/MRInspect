@@ -76,10 +76,10 @@ func Load(repoRoot, system string) (Registry, error) {
 		return Registry{}, fmt.Errorf("Load: system name %q must be a relative path inside the projects directory", system)
 	}
 
-	projectsDir := filepath.Join(root, "projects")
-	if _, err := pathconfine.Resolve(root, projectsDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return Registry{}, fmt.Errorf("Load: projects directory: %w", err)
+	if err := pathconfine.CheckProjectsDir(root, "projects"); err != nil {
+		return Registry{}, fmt.Errorf("Load: %w", err)
 	}
+	projectsDir := filepath.Join(root, "projects")
 
 	canonical, found, err := loadFile(projectsDir, filepath.Join(projectsDir, "lanes.yaml"))
 	if err != nil {

@@ -79,7 +79,7 @@ func newCallReviewerWithLogger(deps Deps, cfg config.Config, projectID, mrIID st
 	v := callValidator{IReviewValidator: validator.New(cfg), projectID: projectID, mrIID: mrIID}
 	r := reviewer.New(cfg, gc, provider,
 		diff.NewAPIDiffFetcher(gc, projectID, mrIID, log),
-		project.NewLoader(cfg.Projects), prompt.NewComposer(), v, mrerrors.NewHandler(cfg, log), log)
+		project.NewLoaderInRoot(cfg.Projects, "."), prompt.NewComposer(), v, mrerrors.NewHandler(cfg, log), log)
 	wireStartupProject(r, deps, projectID)
 	return r, nil
 }

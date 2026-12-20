@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -152,6 +154,41 @@ func TestRedaction_ValueTypesDoNotMatter(t *testing.T) {
 			var record map[string]any
 			if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &record); err != nil {
 				t.Errorf("redacted record is not valid JSON: %v: %s", err, out)
+			}
+		})
+	}
+}
+
+// A secret holding a quote, a backslash or a control byte is written
+// differently by %q (strconv.Quote), and again differently once the JSON
+// handler escapes that text.
+func TestRedaction_RemovesGoQuotedForms(t *testing.T) {
+	const quirky = "fake\"quote\\back\x01slash-value"
+	quoted := strconv.Quote(quirky)
+	interior := quoted[1 : len(quoted)-1]
+
+	for _, tc := range []struct {
+		name string
+		emit func(l *Logger)
+	}{
+		{"Warnf %q", func(l *Logger) { l.Warnf("failed: %q", quirky) }},
+		{"url.Error style", func(l *Logger) {
+			err := &url.Error{Op: "Get", URL: "https://host/path?token=" + quirky, Err: errors.New("refused")}
+			l.Warnf("request failed: %q", err.URL)
+		}},
+		{"Sprintf %q in attr", func(l *Logger) { l.Warn("m", "error", fmt.Sprintf("%q", quirky)) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := logLines(t, []string{quirky}, tc.emit)
+			var record map[string]any
+			if err := json.Unmarshal([]byte(out), &record); err != nil {
+				t.Fatalf("not JSON: %v: %s", err, out)
+			}
+			if shown := fmt.Sprint(record["msg"], record["error"]); strings.Contains(shown, interior) {
+				t.Errorf("Go-quoted secret leaked: %s", out)
+			}
+			if !strings.Contains(out, redactedMarker) {
+				t.Errorf("want redaction marker in %s", out)
 			}
 		})
 	}

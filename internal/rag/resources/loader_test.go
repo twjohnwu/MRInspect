@@ -539,3 +539,40 @@ func TestLoad_RejectsSymlinkedResourcesFile(t *testing.T) {
 		t.Errorf("Load read a resources.yaml symlinked outside the root: %+v", reg.Sets)
 	}
 }
+
+func TestLoad_RejectsSensitivePaths(t *testing.T) {
+	repoRoot := t.TempDir()
+	for _, rel := range []string{".env", ".git/config", "docs/ok.md"} {
+		path := filepath.Join(repoRoot, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeYAML(t, canonicalPath(repoRoot), `
+sets:
+  - name: mixed
+    mode: full
+    paths:
+      - ./.env
+      - ./.git/config
+      - ./docs/ok.md
+`)
+	reg, err := Load(repoRoot, "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if want := []string{filepath.Join(repoRoot, "docs", "ok.md")}; !sameStrings(reg.Sets[0].Paths, want) {
+		t.Errorf("Paths: want %v, got %v", want, reg.Sets[0].Paths)
+	}
+	if len(reg.RejectedPaths) != 2 {
+		t.Fatalf("RejectedPaths: want 2, got %+v", reg.RejectedPaths)
+	}
+	for _, rp := range reg.RejectedPaths {
+		if rp.Reason != "path names a hidden or secret file" {
+			t.Errorf("RejectedPaths[%q].Reason = %q", rp.Path, rp.Reason)
+		}
+	}
+}

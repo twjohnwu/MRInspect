@@ -10,14 +10,22 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"mrinspect/internal/rag/intake"
 )
 
 // ErrEscapesRoot reports a candidate that resolves outside its root.
 var ErrEscapesRoot = errors.New("path escapes its configured root")
 
+// ErrSensitivePath reports a candidate that is inside its root but names a
+// hidden or secret-shaped file (see Resolve).
+var ErrSensitivePath = errors.New("path names a hidden or secret file")
+
 // Resolve returns the symlink-resolved path of candidate only when it lies
 // inside root once both are resolved. Relative paths are taken as written
 // (relative to the working directory), so callers join root themselves.
+// A candidate with a hidden component below the root, or whose name the
+// indexer walker denies (secrets, keys), yields ErrSensitivePath.
 // Callers read the returned path, never the original candidate. A candidate
 // that does not exist yields an error wrapping the filesystem error, so
 // os.IsNotExist-style checks keep working.
@@ -42,7 +50,28 @@ func Resolve(root, candidate string) (string, error) {
 	if err != nil || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("%w: %q", ErrEscapesRoot, candidate)
 	}
+	if sensitive(rel) {
+		return "", fmt.Errorf("%w: %q", ErrSensitivePath, candidate)
+	}
 	return realCandidate, nil
+}
+
+// sensitive reports whether rel (resolved, relative to the root, "." for the
+// root itself) has a component starting with "." (.env, .git, .ssh, .aws,
+// .npmrc, ...) or ends in a name the indexer walker already treats as secret.
+// Only the part below the root is judged, so a root under a hidden directory
+// is fine.
+func sensitive(rel string) bool {
+	if rel == "." {
+		return false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	for _, part := range parts {
+		if strings.HasPrefix(part, ".") {
+			return true
+		}
+	}
+	return intake.IsDenylisted(parts[len(parts)-1])
 }
 
 // ReadFile reads candidate only when it resolves inside root (see Resolve).

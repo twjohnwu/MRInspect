@@ -149,7 +149,7 @@ func directPathChunks(set resources.Set) ([]rag.Chunk, int) {
 	skipped := 0
 	for _, path := range set.Paths {
 		real, err := pathconfine.Resolve(set.Root, path)
-		if errors.Is(err, pathconfine.ErrEscapesRoot) {
+		if errors.Is(err, pathconfine.ErrEscapesRoot) || errors.Is(err, pathconfine.ErrSensitivePath) {
 			skipped++
 			continue
 		}

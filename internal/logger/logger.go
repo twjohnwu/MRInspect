@@ -104,6 +104,12 @@ func NewRedactingWithWriter(level slog.Level, metricsFile string, w io.Writer, s
 	}
 }
 
+// Slog returns the underlying slog logger, with the same level, format and
+// redaction as the Logger itself.
+func (l *Logger) Slog() *slog.Logger {
+	return l.slog
+}
+
 func (l *Logger) Info(msg string, args ...any) {
 	l.slog.Info(msg, args...)
 }

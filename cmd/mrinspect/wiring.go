@@ -63,3 +63,11 @@ func newReviewRAG(repoRoot string, registry resources.Registry, modelLimits map[
 func newCILogger(cfg config.Config, w io.Writer) *logger.Logger {
 	return logger.NewRedactingWithWriter(logLevel(cfg), cfg.MetricsFile, w, config.CredentialSecrets(cfg))
 }
+
+// installDefaultLogger makes log the process default slog logger, so records
+// from packages that log through the default (the project loader, ragwire)
+// get the same level, format, stream and credential redaction. It runs before
+// any loader does.
+func installDefaultLogger(log *logger.Logger) {
+	slog.SetDefault(log.Slog())
+}

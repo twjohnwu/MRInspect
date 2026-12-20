@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -24,7 +25,8 @@ const minSecretLen = 6
 // rendered it, so the type of an attribute value (string, error, struct,
 // pointer, map) does not matter. Each secret is replaced in its raw form and in
 // its JSON-escaped forms (quotes, backslashes, control characters, and the
-// \u0026 \u003c \u003e escapes of &, < and >). One value type is rendered
+// \u0026 \u003c \u003e escapes of &, < and >). It also covers the
+// strconv.Quote form that %q prints, plain and JSON-escaped again. One value type is rendered
 // differently before it reaches the bytes: a []byte becomes base64, so
 // replaceAttr turns a []byte holding a secret into text first.
 //
@@ -74,6 +76,13 @@ func secretForms(secrets []string) []string {
 		add(s)
 		add(jsonEscaped(s, true))
 		add(jsonEscaped(s, false))
+		// %q and url.Error print a secret as strconv.Quote does; the JSON handler
+		// then escapes that text a second time.
+		quoted := strconv.Quote(s)
+		quoted = quoted[1 : len(quoted)-1]
+		add(quoted)
+		add(jsonEscaped(quoted, true))
+		add(jsonEscaped(quoted, false))
 	}
 	return forms
 }

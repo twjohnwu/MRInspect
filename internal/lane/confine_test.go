@@ -55,11 +55,15 @@ func TestComposeConfinesTemplateToRoot(t *testing.T) {
 	if err := os.WriteFile(outside, []byte(templateSentinel), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "real.md"), []byte("INSIDE-PREAMBLE"), 0o644); err != nil {
+	projects := filepath.Join(root, "projects")
+	if err := os.MkdirAll(projects, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	symlinkOrSkip(t, outside, filepath.Join(root, "escape.md"))
-	symlinkOrSkip(t, filepath.Join(root, "real.md"), filepath.Join(root, "alias.md"))
+	if err := os.WriteFile(filepath.Join(projects, "real.md"), []byte("INSIDE-PREAMBLE"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, outside, filepath.Join(projects, "escape.md"))
+	symlinkOrSkip(t, filepath.Join(projects, "real.md"), filepath.Join(projects, "alias.md"))
 
 	compose := func(template string) (ComposeResult, error) {
 		input := composeTestInput(t, Lane{ID: "a"}, nil, loadComposeResourceRegistry(t, ""), "DIFF")
@@ -72,7 +76,7 @@ func TestComposeConfinesTemplateToRoot(t *testing.T) {
 	for name, template := range map[string]string{
 		"absolute outside": outside,
 		"parent traversal": "../outside.md",
-		"escaping symlink": "escape.md",
+		"escaping symlink": "projects/escape.md",
 	} {
 		t.Run(name, func(t *testing.T) {
 			result, err := compose(template)
@@ -82,7 +86,7 @@ func TestComposeConfinesTemplateToRoot(t *testing.T) {
 		})
 	}
 	t.Run("inside symlink", func(t *testing.T) {
-		result, err := compose("alias.md")
+		result, err := compose("projects/alias.md")
 		if err != nil || !strings.Contains(result.Prompt, "INSIDE-PREAMBLE") {
 			t.Errorf("inside-root symlink template must load: err=%v", err)
 		}
