@@ -31,9 +31,10 @@ type Deps struct {
 
 // Server is the MCP server exposing the three read-only review tools.
 type Server struct {
-	deps Deps
-	srv  *mcp.Server
-	log  *logger.Logger
+	deps  Deps
+	srv   *mcp.Server
+	log   *logger.Logger
+	store *reviewStore
 }
 
 // New builds the server and registers the three tools.
@@ -43,9 +44,10 @@ func New(deps Deps) (*Server, error) {
 		w = deps.LogWriter
 	}
 	s := &Server{
-		deps: deps,
-		srv:  mcp.NewServer(&mcp.Implementation{Name: "mrinspect", Version: "0.0.0"}, nil),
-		log:  logger.NewWithWriter(slog.LevelInfo, "", w),
+		deps:  deps,
+		srv:   mcp.NewServer(&mcp.Implementation{Name: "mrinspect", Version: "0.0.0"}, nil),
+		log:   logger.NewWithWriter(slog.LevelInfo, "", w),
+		store: newReviewStore(),
 	}
 	registerTool(s, &mcp.Tool{
 		Name: "review_mr",

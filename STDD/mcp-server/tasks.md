@@ -53,7 +53,7 @@ language: zh-TW
 - Spec re-check 另加：`go test ./internal/reviewer/ -count=1` 全綠（改名沒有改變行為）。
 - Verification command: `go test ./internal/mcpserver/ -run 'TestServer_ListsThreeReadOnlyTools|TestServer_HandlerPanicReturnsInternalError' -count=1 -v`
 
-## T5 `[ ]` `S-12` [NEW] 記憶體中的審查結果
+## T5 `[wip]` `S-12` [NEW] 記憶體中的審查結果
 
 - 檔案：`internal/mcpserver/store.go`（NEW）、`internal/mcpserver/findings.go`（NEW，只含 review id 來源）、`internal/mcpserver/server.go`、`internal/mcpserver/store_test.go`（NEW）
 - RED：`TestStore_KeepsNewest32`（REQ-04 / S-12），含「以第 1 份的 review id 呼叫 `list_findings` 回 `review_not_found`」。stub：空的 `Put`、`Get`。
