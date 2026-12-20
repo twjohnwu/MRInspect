@@ -55,10 +55,16 @@ func LoadWithProjectsDir(repoRoot, projectsDir, system string) (Registry, error)
 		root = operatorDir
 		projectsDir = operatorDir
 	} else {
-		if err := pathconfine.CheckProjectsDir(root, "projects"); err != nil {
+		relDir, nonDefault := pathconfine.RelativeProjectsDir(projectsDir)
+		if err := pathconfine.CheckProjectsDir(root, relDir); err != nil {
 			return Registry{}, fmt.Errorf("Load: %w", err)
 		}
-		projectsDir = filepath.Join(root, "projects")
+		projectsDir = filepath.Join(root, relDir)
+		if nonDefault {
+			// Still confined to root (resolveSets checks it); declarations map
+			// onto the directory like an operator-set one.
+			operatorDir = projectsDir
+		}
 	}
 
 	canonical, found, err := loadFile(projectsDir, filepath.Join(projectsDir, "resources.yaml"))

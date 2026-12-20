@@ -380,7 +380,18 @@ func resolveTemplatePath(declaration Lane) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return pathconfine.Resolve(declaration.projectsDir, template)
+		resolved, err := pathconfine.Resolve(declaration.projectsDir, template)
+		if err != nil {
+			return "", err
+		}
+		if root != "" && root != declaration.projectsDir {
+			// A relative projects directory stays confined to the working root
+			// even if it was swapped for a symlink after the lane loaded.
+			if _, err := pathconfine.Resolve(root, resolved); err != nil {
+				return "", err
+			}
+		}
+		return resolved, nil
 	}
 	if root == "" {
 		root = "."

@@ -14,8 +14,8 @@ type Set struct {
 	// Root is the repository root Paths were resolved against; full-mode reads
 	// are confined to it.
 	Root string
-	// ProjectsDir is the operator-set absolute projects directory the set was
-	// loaded from (then Root is that directory); empty for the default layout.
+	// ProjectsDir is the operator-set absolute or non-default relative projects directory the set was
+	// loaded from (Root is that directory only when it is absolute); empty for the default layout.
 	ProjectsDir string
 	Tags        []string
 	Mode        string

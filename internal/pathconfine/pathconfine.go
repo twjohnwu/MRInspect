@@ -78,18 +78,11 @@ func checkOnDiskNames(root, rel string) error {
 	}
 	current := root
 	for _, part := range strings.Split(rel, string(filepath.Separator)) {
-		entries, err := os.ReadDir(current)
+		names, err := listedNames(current)
 		if err != nil {
 			return ErrNonCanonicalName
 		}
-		exact := false
-		for _, entry := range entries {
-			if entry.Name() == part {
-				exact = true
-				break
-			}
-		}
-		if !exact {
+		if _, exact := names[part]; !exact {
 			return ErrNonCanonicalName
 		}
 		current = filepath.Join(current, part)

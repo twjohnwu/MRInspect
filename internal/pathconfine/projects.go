@@ -43,3 +43,15 @@ func MapProjectsPath(dir, declared string) (string, error) {
 	}
 	return filepath.Join(dir, rest), nil
 }
+
+// RelativeProjectsDir reports the cleaned form of a relative projects dir and
+// whether it is a non-default one. The default (projects, ./projects, or
+// empty) keeps the layout where declarations are root-relative; any other
+// relative dir is mapped like an absolute one (see MapProjectsPath).
+func RelativeProjectsDir(dir string) (clean string, nonDefault bool) {
+	if dir == "" {
+		return "projects", false
+	}
+	clean = filepath.Clean(dir)
+	return clean, clean != "projects"
+}

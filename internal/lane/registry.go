@@ -56,7 +56,7 @@ type Lane struct {
 	// root is the repository root the lane was loaded from; Compose confines
 	// the template to it. With an absolute projectsDir it is that directory.
 	root string
-	// projectsDir is the operator-set absolute projects directory the lane was
+	// projectsDir is the operator-set absolute (or non-default relative) projects directory the lane was
 	// loaded from; empty for the default projects directory under root.
 	projectsDir string
 }
@@ -95,10 +95,16 @@ func LoadWithProjectsDir(repoRoot, projectsDir, system string) (Registry, error)
 		root = operatorDir
 		projectsDir = operatorDir
 	} else {
-		if err := pathconfine.CheckProjectsDir(root, "projects"); err != nil {
+		relDir, nonDefault := pathconfine.RelativeProjectsDir(projectsDir)
+		if err := pathconfine.CheckProjectsDir(root, relDir); err != nil {
 			return Registry{}, fmt.Errorf("Load: %w", err)
 		}
-		projectsDir = filepath.Join(root, "projects")
+		projectsDir = filepath.Join(root, relDir)
+		if nonDefault {
+			// Confined to root by CheckProjectsDir above and at every read;
+			// declarations map onto it like an operator-set directory.
+			operatorDir = projectsDir
+		}
 	}
 
 	canonical, found, err := loadFile(projectsDir, filepath.Join(projectsDir, "lanes.yaml"))
