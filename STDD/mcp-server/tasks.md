@@ -125,7 +125,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`。
 - Verification command: `go test ./internal/mcpserver/ -run 'TestServer_SuccessfulReviewWritesNothingToStdout|TestServer_AllowlistGatesEveryTool|TestReviewMR_FailuresReturnCodesAndNeverPost|TestListFindings_SourceAndFilters' -count=1 -v`
 
-## T13 `[wip]` `S-01` [MODIFY] `mrinspect mcp` 子指令
+## T13 `[x]` `S-01` [MODIFY] `mrinspect mcp` 子指令
 
 - 檔案：`internal/ragcmd/index.go`（`Dispatch` :32）、`cmd/mrinspect/main.go`（review 分支之前加 `mcp` 分支）、`cmd/mrinspect/mcp_stdio_test.go`（NEW）
 - RED：`TestMCP_StdoutCarriesOnlyProtocolFrames`（REQ-01 / S-01）。測試以 `go build` 產生的執行檔當子程序。stub：`Dispatch` 認得 `mcp`，`main` 的分支直接以非 0 結束。

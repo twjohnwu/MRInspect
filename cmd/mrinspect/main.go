@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"mrinspect/internal/ai"
 	"mrinspect/internal/config"
@@ -19,10 +21,7 @@ import (
 	"mrinspect/internal/logger"
 	"mrinspect/internal/project"
 	"mrinspect/internal/prompt"
-	"mrinspect/internal/rag"
-	"mrinspect/internal/rag/resources"
 	"mrinspect/internal/ragcmd"
-	"mrinspect/internal/ragwire"
 	"mrinspect/internal/retrievaleval"
 	"mrinspect/internal/reviewer"
 	"mrinspect/internal/validator"
@@ -36,8 +35,10 @@ func main() {
 	ctx := context.Background()
 	path, args := ragcmd.Dispatch(os.Args[1:])
 	if path == ragcmd.PathMCP {
-		fmt.Fprintln(os.Stderr, "mcp: not implemented")
-		os.Exit(1)
+		mcpCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		code := runMCP(mcpCtx, os.Stderr)
+		stop()
+		os.Exit(code)
 	}
 	if path == ragcmd.PathIndex {
 		cfg, err := config.LoadForIndex()
@@ -128,18 +129,9 @@ func main() {
 			slog.Error("evaluation configuration error", "error", err)
 			os.Exit(1)
 		}
-		logLevel := slog.LevelInfo
-		if cfg.LogLevel == "debug" {
-			logLevel = slog.LevelDebug
-		}
-		log := logger.New(logLevel, cfg.MetricsFile)
+		log := logger.New(logLevel(cfg), cfg.MetricsFile)
 		v := validator.New(cfg)
-		rag.RegisterBuiltinSources(rag.BuiltinSourcesConfig{GitLab: rag.GitLabSourceConfig{
-			APIBase: cfg.GitLabAPIBase, Token: cfg.GitLabToken, ProjectID: v.GetProjectID(),
-			PackageName: "rag-index", ArtifactRef: v.GetTargetBranch(), ArtifactJob: "rag-index",
-			StoreName: "mrinspect-rag.sqlite",
-		}})
-		ragwire.RegisterBuiltinBackends()
+		registerRAGSources(cfg, v.GetProjectID(), v.GetTargetBranch())
 		runOpts := []evalrun.RunOption{}
 		if len(parsedModes) > 0 {
 			runOpts = append(runOpts, evalrun.WithModes(parsedModes...))
@@ -157,11 +149,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	logLevel := slog.LevelInfo
-	if cfg.LogLevel == "debug" {
-		logLevel = slog.LevelDebug
-	}
-	log := logger.New(logLevel, cfg.MetricsFile)
+	log := logger.New(logLevel(cfg), cfg.MetricsFile)
 
 	aiProvider, err := ai.NewProvider(cfg, log)
 	if err != nil {
@@ -170,17 +158,9 @@ func main() {
 	}
 
 	v := validator.New(cfg)
-	rag.RegisterBuiltinSources(rag.BuiltinSourcesConfig{GitLab: rag.GitLabSourceConfig{
-		APIBase: cfg.GitLabAPIBase, Token: cfg.GitLabToken, ProjectID: v.GetProjectID(),
-		PackageName: "rag-index", ArtifactRef: v.GetTargetBranch(), ArtifactJob: "rag-index",
-		StoreName: "mrinspect-rag.sqlite",
-	}})
-	ragwire.RegisterBuiltinBackends()
+	registerRAGSources(cfg, v.GetProjectID(), v.GetTargetBranch())
 	repoRoot := "."
-	resourceRegistry, err := resources.Load(repoRoot, "")
-	if err != nil {
-		log.Warn("failed to load RAG resource sets", "error", err)
-	}
+	resourceRegistry := loadResourceRegistry(repoRoot, log)
 	gitlabClient := gitlab.NewClient(cfg, log)
 
 	localFetcher := diff.NewLocalDiffFetcher(log)
@@ -205,23 +185,14 @@ func main() {
 
 	r := reviewer.New(cfg, gitlabClient, aiProvider, diffFetcher,
 		projectLoader, promptComposer, v, errHandler, log)
-	productionRAG := ragwire.NewProductionReviewDependencies(ragwire.ReviewPathConfig{
-		ResolverConfig: rag.DefaultResolverConfig(),
-		ResourceSets:   resourceRegistry.Sets,
-	})
+	productionRAG, multiLane := newReviewRAG(repoRoot, resourceRegistry, modelLimits)
 	defer func() {
 		if err := productionRAG.Retriever.Close(); err != nil {
 			log.Warn("failed to clean up resolved RAG store", "error", err)
 		}
 	}()
 	r.SetRAGReviewPath(productionRAG.ReviewPath)
-	r.SetMultiLaneReviewPath(reviewer.MultiLaneReviewPath{
-		RepoRoot:         repoRoot,
-		ResourceRegistry: resourceRegistry,
-		Retriever:        productionRAG.Retriever,
-		FullLoader:       productionRAG.FullLoader,
-		ModelLimits:      modelLimits,
-	})
+	r.SetMultiLaneReviewPath(multiLane)
 
 	if cfg.Enrichment.Enabled && !cfg.CrossRepo.Enabled {
 		exec, err := enrich.NewForRoot(repoRoot, enrich.Limits{

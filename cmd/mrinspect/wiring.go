@@ -1,0 +1,57 @@
+package main
+
+import (
+	"log/slog"
+
+	"mrinspect/internal/config"
+	"mrinspect/internal/logger"
+	"mrinspect/internal/rag"
+	"mrinspect/internal/rag/resources"
+	"mrinspect/internal/ragwire"
+	"mrinspect/internal/reviewer"
+)
+
+// logLevel maps the configured log level to a slog level.
+func logLevel(cfg config.Config) slog.Level {
+	if cfg.LogLevel == "debug" {
+		return slog.LevelDebug
+	}
+	return slog.LevelInfo
+}
+
+// registerRAGSources registers the built-in RAG sources and storage backends
+// for one project and artifact ref. The review, eval and mcp paths share it.
+func registerRAGSources(cfg config.Config, projectID, artifactRef string) {
+	rag.RegisterBuiltinSources(rag.BuiltinSourcesConfig{GitLab: rag.GitLabSourceConfig{
+		APIBase: cfg.GitLabAPIBase, Token: cfg.GitLabToken, ProjectID: projectID,
+		PackageName: "rag-index", ArtifactRef: artifactRef, ArtifactJob: "rag-index",
+		StoreName: "mrinspect-rag.sqlite",
+	}})
+	ragwire.RegisterBuiltinBackends()
+}
+
+// loadResourceRegistry loads the RAG resource sets under repoRoot. A failure
+// is logged and leaves an empty registry, as the review path always did.
+func loadResourceRegistry(repoRoot string, log *logger.Logger) resources.Registry {
+	registry, err := resources.Load(repoRoot, "")
+	if err != nil {
+		log.Warn("failed to load RAG resource sets", "error", err)
+	}
+	return registry
+}
+
+// newReviewRAG builds the production RAG dependencies and the multi-lane path
+// that shares their retriever. The caller closes deps.Retriever.
+func newReviewRAG(repoRoot string, registry resources.Registry, modelLimits map[string]int) (ragwire.ProductionReviewDependencies, reviewer.MultiLaneReviewPath) {
+	deps := ragwire.NewProductionReviewDependencies(ragwire.ReviewPathConfig{
+		ResolverConfig: rag.DefaultResolverConfig(),
+		ResourceSets:   registry.Sets,
+	})
+	return deps, reviewer.MultiLaneReviewPath{
+		RepoRoot:         repoRoot,
+		ResourceRegistry: registry,
+		Retriever:        deps.Retriever,
+		FullLoader:       deps.FullLoader,
+		ModelLimits:      modelLimits,
+	}
+}
