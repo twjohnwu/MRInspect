@@ -98,7 +98,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`。
 - Verification command: `go test ./internal/mcpserver/ -run 'TestReviewMR_RAGOnlyForStartupProjectAndNoEnrichment|TestServer_LogStatisticsAreScopedPerCall|TestReviewMR_UnavailableFindingsCarryNoCount' -count=1 -v`
 
-## T10 `[wip]` `S-13,S-14,S-15` [NEW] `list_findings`
+## T10 `[x]` `S-13,S-14,S-15` [NEW] `list_findings`
 
 - 檔案：`internal/mcpserver/block.go`（NEW）、`internal/mcpserver/findings.go`（T5 建立，這裡補完）、`internal/mcpserver/errors.go`（`classifyNotes`）、`internal/mcpserver/findings_test.go`（NEW）
 - RED：`TestListFindings_DecodesBlockPerTable`（REQ-05 / S-13，表格驅動，列與 spec「findings 區塊的讀取」一一對應；合法區塊以 `reviewer.EncodeFindingsBlock` 產生）、`TestListFindings_TrustsOnlyBotAuthors`（REQ-05 / S-14）、`TestListFindings_SourceAndFilters`（REQ-05 / S-15）。stub：`decodeFindingsBlock` 回 `no_block`。

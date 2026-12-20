@@ -2,31 +2,38 @@ package mcpserver
 
 import (
 	"context"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"mrinspect/internal/gitlab"
+	"mrinspect/internal/interfaces"
 	"mrinspect/internal/reviewer"
 )
 
 // Sources and statuses of the list_findings output (REQ-05).
 const (
 	sourceMemory = "memory"
+	sourceNote   = "note"
 
 	statusOK               = "ok"
+	statusNoReviewNote     = "no_review_note"
 	statusNoStructuredData = "no_structured_data"
 )
 
 // listFindings serves list_findings: arguments are checked first (REQ-05), then
 // the findings come from a stored review or, for project_id with mr_iid, from
 // the latest review note on the MR.
-func (s *Server) listFindings(_ context.Context, in listFindingsInput) (*mcp.CallToolResult, listFindingsOutput, error) {
+func (s *Server) listFindings(ctx context.Context, in listFindingsInput) (*mcp.CallToolResult, listFindingsOutput, error) {
 	if msg := checkListFindingsInput(in); msg != "" {
 		return failure[listFindingsOutput](codeInvalidArgument, msg)
 	}
 	if in.ReviewID != "" {
 		return s.listStoredFindings(in)
 	}
-	return s.listNoteFindings(in)
+	return s.listNoteFindings(ctx, in)
 }
 
 // failure is a tool error result with a zero output.
@@ -87,9 +94,101 @@ func (s *Server) listStoredFindings(in listFindingsInput) (*mcp.CallToolResult, 
 	return nil, findingsOutput(sourceMemory, r.Findings.Partial, reviewer.BlockFindings(r.Findings), in), nil
 }
 
-// listNoteFindings is the project_id with mr_iid source. T10 implements it.
-func (s *Server) listNoteFindings(listFindingsInput) (*mcp.CallToolResult, listFindingsOutput, error) {
-	return notImplemented[listFindingsOutput]()
+// listNoteFindings is the project_id with mr_iid source: the findings block of
+// the latest bot-written review note. It never builds or calls an AI provider.
+func (s *Server) listNoteFindings(ctx context.Context, in listFindingsInput) (*mcp.CallToolResult, listFindingsOutput, error) {
+	note, found, errRes := s.latestReviewNote(ctx, in.ProjectID, strconv.Itoa(in.MRIID))
+	if errRes != nil {
+		return failure[listFindingsOutput](errRes.code, errRes.msg)
+	}
+	if !found {
+		return nil, listFindingsOutput{Source: sourceNote, Status: statusNoReviewNote}, nil
+	}
+	payload, reason := decodeFindingsBlock(note.Body)
+	if reason != "" {
+		s.log.Warn("review note has no readable findings block",
+			"reason", reason, "project_id", in.ProjectID, "mr_iid", in.MRIID, "note_id", note.ID)
+		return nil, listFindingsOutput{Source: sourceNote, Status: statusNoStructuredData, NoteID: note.ID}, nil
+	}
+	out := findingsOutput(sourceNote, payload.Partial, payload.Findings, in)
+	out.NoteID = note.ID
+	return nil, out, nil
+}
+
+// noteFailure is the code and fixed message of a failed note read.
+type noteFailure struct{ code, msg string }
+
+// defaultNoteByteLimit is the note-read limit used when Deps.NoteByteLimit is
+// zero: the 64 MiB production value (REQ-05).
+const defaultNoteByteLimit int64 = 64 << 20
+
+// latestReviewNote reads the notes of an MR with a per-call GitLab client (no
+// AI provider) and returns the bot-written review note with the largest ID.
+// Shared with review_history (T11).
+func (s *Server) latestReviewNote(ctx context.Context, projectID, mrIID string) (gitlab.Note, bool, *noteFailure) {
+	if s.deps.GitLabFor == nil {
+		return gitlab.Note{}, false, &noteFailure{codeInternalError, msgInternal}
+	}
+	cfg := forceMCPSettings(s.deps.Cfg, s.deps.Cfg.ReviewMode)
+	gc := s.deps.GitLabFor(cfg, newCallLogger(s.deps, cfg))
+	botIDs, err := s.botUserIDs(ctx, gc)
+	if err != nil {
+		return gitlab.Note{}, false, newNoteFailure(ctx, err)
+	}
+	limit := s.deps.NoteByteLimit
+	if limit == 0 {
+		limit = defaultNoteByteLimit
+	}
+	notes, err := gc.ListNotesBounded(ctx, projectID, mrIID, limit)
+	if err != nil {
+		return gitlab.Note{}, false, newNoteFailure(ctx, err)
+	}
+	note, found := pickLatestReviewNote(notes, botIDs)
+	return note, found, nil
+}
+
+// newNoteFailure maps a failed GitLab read to classifyNotes's code and message.
+func newNoteFailure(ctx context.Context, err error) *noteFailure {
+	code, msg := classifyNotes(ctx, err)
+	return &noteFailure{code, msg}
+}
+
+// botUserIDs returns the configured bot user IDs. With none configured the
+// token owner is the bot (REQ-01: LoadConfig always fills the list in
+// production, so the lookup only runs for a Server built without it). An ID
+// that is not positive is never trusted.
+func (s *Server) botUserIDs(ctx context.Context, gc interfaces.IGitLabClient) ([]int, error) {
+	if len(s.deps.MCP.BotUserIDs) > 0 {
+		return s.deps.MCP.BotUserIDs, nil
+	}
+	me, err := gc.CurrentUser(ctx)
+	if err != nil || me.ID <= 0 {
+		return nil, err
+	}
+	return []int{me.ID}, nil
+}
+
+// pickLatestReviewNote returns the note with the largest ID among those written
+// by one of botIDs whose first line is the review marker, whatever the list order.
+func pickLatestReviewNote(notes []gitlab.Note, botIDs []int) (gitlab.Note, bool) {
+	var best gitlab.Note
+	found := false
+	for _, n := range notes {
+		if !slices.Contains(botIDs, n.Author.ID) || !hasReviewMarker(n.Body) {
+			continue
+		}
+		if !found || n.ID > best.ID {
+			best, found = n, true
+		}
+	}
+	return best, found
+}
+
+// hasReviewMarker reports whether the first line of body, without a trailing
+// \r, is the review note marker.
+func hasReviewMarker(body string) bool {
+	first, _, _ := strings.Cut(body, "\n")
+	return strings.TrimSuffix(first, "\r") == reviewer.ReviewNoteMarker
 }
 
 // findingsOutput builds the status-ok output: total_count counts all findings,
