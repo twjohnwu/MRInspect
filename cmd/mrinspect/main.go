@@ -28,17 +28,18 @@ import (
 )
 
 func main() {
-	for _, n := range config.LoadDotenv(".env") {
-		fmt.Fprintf(os.Stderr, "warning: malformed .env line %d (content withheld)\n", n)
-	}
-
 	ctx := context.Background()
 	path, args := ragcmd.Dispatch(os.Args[1:])
 	if path == ragcmd.PathMCP {
+		// mcp takes its settings from the process environment only: a .env in
+		// the working directory may belong to an untrusted checkout.
 		mcpCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		code := runMCP(mcpCtx, os.Stderr)
 		stop()
 		os.Exit(code)
+	}
+	for _, n := range config.LoadDotenv(".env") {
+		fmt.Fprintf(os.Stderr, "warning: malformed .env line %d (content withheld)\n", n)
 	}
 	if path == ragcmd.PathIndex {
 		cfg, err := config.LoadForIndex()

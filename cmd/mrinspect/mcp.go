@@ -47,40 +47,14 @@ func runMCP(ctx context.Context, stderr io.Writer) int {
 		log.Warn(w)
 	}
 
-	deps := mcpserver.Deps{
-		Cfg: cfg,
-		MCP: mcpCfg,
-		GitLabFor: func(c config.Config, l *logger.Logger) interfaces.IGitLabClient {
-			return gitlab.NewClient(c, l)
-		},
-		ProviderFor:   ai.NewProvider,
-		LogWriter:     stderr,
-		ReviewTimeout: mcpReviewTimeout,
-		NoteByteLimit: mcpNoteByteLimit,
-	}
-
 	mcpserver.RegisterRAGSources(mcpCfg, func(projectID, ref string) {
 		registerRAGSources(cfg, projectID, ref)
 	})
-	// RAG and multi-lane wiring exist only for the startup project (REQ-03);
-	// without one both stay nil and no review installs them. With one, the
-	// retriever is always set, and the reviewer itself falls back to a single
-	// review when no lane configuration is found.
-	if mcpCfg.ProjectID != "" {
-		modelLimits, err := prompt.ModelLimitsFromEnv(cfg.ModelLimits)
-		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "mcp: model limits configuration error: %v\n", err)
-			return 1
-		}
-		const repoRoot = "."
-		ragDeps, multi := newReviewRAG(repoRoot, loadResourceRegistry(repoRoot, log), modelLimits)
-		defer func() {
-			if err := ragDeps.Retriever.Close(); err != nil {
-				log.Warn("failed to clean up resolved RAG store", "error", err)
-			}
-		}()
-		deps.RAGPath = ragDeps.ReviewPath
-		deps.MultiLane = &multi
+	deps, cleanup, err := buildMCPDeps(cfg, mcpCfg, log, stderr)
+	defer cleanup()
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "mcp: %v\n", err)
+		return 1
 	}
 
 	srv, err := mcpserver.New(deps)
@@ -94,6 +68,44 @@ func runMCP(ctx context.Context, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// buildMCPDeps builds the server dependencies from the loaded configuration.
+// The returned cleanup func is never nil and must be called once the server is
+// done. RAG and multi-lane wiring exist only for the startup project (REQ-03);
+// without one both stay nil and no review installs them. With one, the
+// retriever is always set, and the reviewer itself falls back to a single
+// review when no lane configuration is found.
+func buildMCPDeps(cfg config.Config, mcpCfg mcpserver.Config, log *logger.Logger, stderr io.Writer) (mcpserver.Deps, func(), error) {
+	deps := mcpserver.Deps{
+		Cfg: cfg,
+		MCP: mcpCfg,
+		GitLabFor: func(c config.Config, l *logger.Logger) interfaces.IGitLabClient {
+			return gitlab.NewClient(c, l)
+		},
+		ProviderFor:   ai.NewProvider,
+		LogWriter:     stderr,
+		ReviewTimeout: mcpReviewTimeout,
+		NoteByteLimit: mcpNoteByteLimit,
+	}
+	cleanup := func() {}
+	if mcpCfg.ProjectID == "" {
+		return deps, cleanup, nil
+	}
+	modelLimits, err := prompt.ModelLimitsFromEnv(cfg.ModelLimits)
+	if err != nil {
+		return deps, cleanup, fmt.Errorf("model limits configuration error: %w", err)
+	}
+	const repoRoot = "."
+	ragDeps, multi := newReviewRAG(repoRoot, loadResourceRegistry(repoRoot, log), modelLimits)
+	cleanup = func() {
+		if err := ragDeps.Retriever.Close(); err != nil {
+			log.Warn("failed to clean up resolved RAG store", "error", err)
+		}
+	}
+	deps.RAGPath = ragDeps.ReviewPath
+	deps.MultiLane = &multi
+	return deps, cleanup, nil
 }
 
 // lookupTokenUser asks GitLab for the token owner's ID. Its error carries only

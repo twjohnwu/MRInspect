@@ -85,7 +85,7 @@ The base settings (`GITLAB_TOKEN`, `GITLAB_API_BASE`, the AI provider variables,
 | `MRI_MCP_ALLOWED_PROJECTS` | Comma-separated project IDs the three tools may touch. | unset (no restriction) |
 | `MRI_MCP_BOT_USER_IDS` | Comma-separated user IDs whose notes count as review notes. | unset (the token owner's ID, looked up once at start-up) |
 
-An invalid value, or a failed token-owner lookup, stops the server with an error naming the variable. At start-up the server writes one warning to stderr for each of `MRI_REVIEW_ENRICHMENT=true`, `MRI_INCREMENTAL_REVIEW=true`, `MRI_REVIEW_DUMP_ENABLED=true` and a non-empty `MRI_AI_LOG_DIR`, because those settings have no effect under `mcp`. Like the other subcommands, it reads `.env` from its working directory.
+An invalid value, or a failed token-owner lookup, stops the server with an error naming the variable. At start-up the server writes one warning to stderr for each of `MRI_REVIEW_ENRICHMENT=true`, `MRI_INCREMENTAL_REVIEW=true`, `MRI_REVIEW_DUMP_ENABLED=true` and a non-empty `MRI_AI_LOG_DIR`, because those settings have no effect under `mcp`. `mrinspect mcp` does not read `.env`; pass settings through the MCP client's `env` block or the process environment.
 
 ### Tools
 
