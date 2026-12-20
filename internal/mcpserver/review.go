@@ -23,15 +23,25 @@ const (
 // is zero.
 const defaultReviewTimeout = 600 * time.Second
 
+// msgMultiStartupOnly is the invalid_argument message for mode=multi on a
+// project other than the startup project.
+const msgMultiStartupOnly = "mode multi is only available for the startup project"
+
 // maxReviewTextBytes is the largest review text review_mr returns.
 const maxReviewTextBytes = 900000
 
 // reviewMR serves review_mr (REQ-03): it reviews one MR without writing to
 // GitLab and keeps the result in the review store.
 func (s *Server) reviewMR(ctx context.Context, in reviewMRInput) (*mcp.CallToolResult, reviewMROutput, error) {
-	mode, msg := s.checkReviewMRInput(in)
+	mode, msg := checkReviewMRInput(in)
 	if msg != "" {
 		return failure[reviewMROutput](codeInvalidArgument, msg)
+	}
+	if !s.checkAllowed(in.ProjectID) {
+		return failure[reviewMROutput](codeProjectNotAllowed, msgProjectNotAllowed)
+	}
+	if mode == modeMulti && !isStartupProject(s.deps, in.ProjectID) {
+		return failure[reviewMROutput](codeInvalidArgument, msgMultiStartupOnly)
 	}
 	release, code, msg := s.acquirePermit(ctx)
 	if release == nil {
@@ -106,8 +116,9 @@ func stageOf(err error) string {
 }
 
 // checkReviewMRInput applies the REQ-03 input rules. It returns the effective
-// mode, or the invalid_argument message.
-func (s *Server) checkReviewMRInput(in reviewMRInput) (mode, msg string) {
+// mode, or the invalid_argument message. The multi-only-for-the-startup-project
+// rule is not here: it runs after the allowlist check (REQ-07).
+func checkReviewMRInput(in reviewMRInput) (mode, msg string) {
 	if msg := checkMRRef(in.ProjectID, in.MRIID); msg != "" {
 		return "", msg
 	}
@@ -115,11 +126,7 @@ func (s *Server) checkReviewMRInput(in reviewMRInput) (mode, msg string) {
 	switch mode {
 	case "":
 		mode = modeSingle
-	case modeSingle, modeReflect:
-	case modeMulti:
-		if !isStartupProject(s.deps, in.ProjectID) {
-			return "", "mode multi is only available for the startup project"
-		}
+	case modeSingle, modeReflect, modeMulti:
 	default:
 		return "", "mode must be single, reflect or multi"
 	}

@@ -116,7 +116,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`。驗證指令的最後一個測試是重跑：S-09「`review_history` 不必等」這一句到這裡才對上真的處理函式。
 - Verification command: `go test ./internal/mcpserver/ -run 'TestReviewHistory_ListsBotReviewNotes|TestReviewHistory_EmptyAndGitLabFailures|TestReviewMR_RunsOneAtATimeAndHonoursCancel' -count=1 -race -v`
 
-## T12 `[wip]` `S-02,S-18` [MODIFY] stdout 乾淨；允許清單管三個工具
+## T12 `[x]` `S-02,S-18` [MODIFY] stdout 乾淨；允許清單管三個工具
 
 - 檔案：`internal/mcpserver/server.go`（`checkAllowed`）、`internal/mcpserver/review.go`、`internal/mcpserver/findings.go`、`internal/mcpserver/history.go`、`internal/mcpserver/server_test.go`
 - RED：`TestServer_SuccessfulReviewWritesNothingToStdout`（REQ-01 / S-02）、`TestServer_AllowlistGatesEveryTool`（REQ-07 / S-18）。S-18 有自然的 RED（允許清單的檢查還不存在）。S-02 在前面的 task 完成後就會通過，所以用變異證明測試有效：暫時讓一個處理函式寫一行到 stdout，確認測試轉紅，再復原；變異前後的輸出都寫進回報。

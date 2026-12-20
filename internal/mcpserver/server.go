@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -77,6 +78,16 @@ func New(deps Deps) (*Server, error) {
 		Annotations: toolAnnotations(false),
 	}, s.reviewHistory)
 	return s, nil
+}
+
+// checkAllowed reports whether projectID may be served (REQ-07): always when no
+// allowlist is configured, otherwise only on an exact string match. Every
+// handler calls it after its own input checks and before any GitLab or AI call.
+func (s *Server) checkAllowed(projectID string) bool {
+	if len(s.deps.MCP.AllowedProjects) == 0 {
+		return true
+	}
+	return slices.Contains(s.deps.MCP.AllowedProjects, projectID)
 }
 
 // Run serves the MCP protocol over transport until ctx ends or the peer closes.

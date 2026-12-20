@@ -43,17 +43,18 @@ func toolError(code, msg string) *mcp.CallToolResult {
 // diff or reply content; only the HTTP status number and the validator rule
 // class (fixed vocabulary) may be named.
 const (
-	msgCancelled      = "the call was cancelled"
-	msgTimeout        = "the review did not finish within the time limit"
-	msgNotFound       = "GitLab returned 404: the project or merge request was not found"
-	msgForbidden      = "GitLab refused access to the project or merge request"
-	msgGitLabError    = "GitLab could not be reached or returned an unusable response"
-	msgInvalidMR      = "the merge request data did not pass validation"
-	msgDiffRejected   = "the diff did not pass validation"
-	msgDiffNoFit      = "the diff does not fit the prompt budget even after dropping files"
-	msgReviewFailed   = "the AI review could not be produced"
-	msgReviewTooLarge = "the review text exceeds the size limit"
-	msgInternal       = "the review failed"
+	msgProjectNotAllowed = "the project is not in the allowed project list"
+	msgCancelled         = "the call was cancelled"
+	msgTimeout           = "the review did not finish within the time limit"
+	msgNotFound          = "GitLab returned 404: the project or merge request was not found"
+	msgForbidden         = "GitLab refused access to the project or merge request"
+	msgGitLabError       = "GitLab could not be reached or returned an unusable response"
+	msgInvalidMR         = "the merge request data did not pass validation"
+	msgDiffRejected      = "the diff did not pass validation"
+	msgDiffNoFit         = "the diff does not fit the prompt budget even after dropping files"
+	msgReviewFailed      = "the AI review could not be produced"
+	msgReviewTooLarge    = "the review text exceeds the size limit"
+	msgInternal          = "the review failed"
 )
 
 // contextFailure reports the cancelled or timeout code when the call is over.

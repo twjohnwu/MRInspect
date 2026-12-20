@@ -33,6 +33,9 @@ func (s *Server) listFindings(ctx context.Context, in listFindingsInput) (*mcp.C
 	if in.ReviewID != "" {
 		return s.listStoredFindings(in)
 	}
+	if !s.checkAllowed(in.ProjectID) {
+		return failure[listFindingsOutput](codeProjectNotAllowed, msgProjectNotAllowed)
+	}
 	return s.listNoteFindings(ctx, in)
 }
 

@@ -18,6 +18,9 @@ func (s *Server) reviewHistory(ctx context.Context, in reviewHistoryInput) (*mcp
 	if msg := checkMRRef(in.ProjectID, in.MRIID); msg != "" {
 		return failure[reviewHistoryOutput](codeInvalidArgument, msg)
 	}
+	if !s.checkAllowed(in.ProjectID) {
+		return failure[reviewHistoryOutput](codeProjectNotAllowed, msgProjectNotAllowed)
+	}
 	notes, errRes := s.trustedReviewNotes(ctx, in.ProjectID, strconv.Itoa(in.MRIID))
 	if errRes != nil {
 		return failure[reviewHistoryOutput](errRes.code, errRes.msg)
