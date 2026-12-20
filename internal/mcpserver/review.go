@@ -2,7 +2,9 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"strconv"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -16,9 +18,15 @@ const (
 	modeMulti   = "multi"
 )
 
+// defaultReviewTimeout is the time limit of one review when Deps.ReviewTimeout
+// is zero.
+const defaultReviewTimeout = 600 * time.Second
+
+// maxReviewTextBytes is the largest review text review_mr returns.
+const maxReviewTextBytes = 900000
+
 // reviewMR serves review_mr (REQ-03): it reviews one MR without writing to
-// GitLab and keeps the result in the review store. Error classification
-// arrives with T7; every failure is internal_error for now.
+// GitLab and keeps the result in the review store.
 func (s *Server) reviewMR(ctx context.Context, in reviewMRInput) (*mcp.CallToolResult, reviewMROutput, error) {
 	mode, msg := s.checkReviewMRInput(in)
 	if msg != "" {
@@ -26,11 +34,30 @@ func (s *Server) reviewMR(ctx context.Context, in reviewMRInput) (*mcp.CallToolR
 	}
 	r, err := newCallReviewer(s.deps, in.ProjectID, strconv.Itoa(in.MRIID), mode)
 	if err != nil {
+		s.log.Error("review_mr failed", "code", codeInternalError, "stage", "setup", "error", err.Error())
 		return failure[reviewMROutput](codeInternalError, "the review could not be set up")
 	}
-	outcome, err := r.ReviewWithoutPosting(ctx, mode)
+	timeout := s.deps.ReviewTimeout
+	if timeout <= 0 {
+		timeout = defaultReviewTimeout
+	}
+	reviewCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	outcome, err := r.ReviewWithoutPosting(reviewCtx, mode)
+
+	// A finished call wins over whatever the review returned, even a success.
+	if code, msg, done := contextFailure(ctx, reviewCtx); done {
+		s.log.Error("review_mr failed", "code", code, "stage", stageOf(err))
+		return failure[reviewMROutput](code, msg)
+	}
 	if err != nil {
-		return failure[reviewMROutput](codeInternalError, "the review failed")
+		code, msg := classify(err)
+		s.log.Error("review_mr failed", "code", code, "stage", stageOf(err), "error", err.Error())
+		return failure[reviewMROutput](code, msg)
+	}
+	if len(outcome.ReviewText) > maxReviewTextBytes {
+		s.log.Error("review_mr failed", "code", codeReviewFailed, "stage", "result", "bytes", len(outcome.ReviewText))
+		return failure[reviewMROutput](codeReviewFailed, msgReviewTooLarge)
 	}
 	id := s.store.Put(storedReview{
 		ProjectID: in.ProjectID, MRIID: in.MRIID, HeadSHA: outcome.HeadSHA,
@@ -40,6 +67,15 @@ func (s *Server) reviewMR(ctx context.Context, in reviewMRInput) (*mcp.CallToolR
 		ReviewID: id, ProjectID: in.ProjectID, MRIID: in.MRIID, HeadSHA: outcome.HeadSHA,
 		Mode: mode, ReviewText: outcome.ReviewText, Findings: findingsSummary(outcome.Findings),
 	}, nil
+}
+
+// stageOf names the review stage a failure came from, for the log.
+func stageOf(err error) string {
+	var re *reviewer.ReviewError
+	if errors.As(err, &re) {
+		return string(re.Stage)
+	}
+	return "review"
 }
 
 // checkReviewMRInput applies the REQ-03 input rules. It returns the effective

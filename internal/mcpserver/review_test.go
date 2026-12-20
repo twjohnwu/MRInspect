@@ -584,7 +584,11 @@ func TestReviewMR_FailuresReturnCodesAndNeverPost(t *testing.T) {
 		{name: "review_failed/review invalid after retries", code: "review_failed", in: validIn, cause: textCause("all attempts failed"),
 			setup: func(e *failureEnv) { e.response = testfake.ProviderResponse{Output: replyCanary + " too short"} }},
 		{name: "review_failed/review text over 900000 bytes", code: "review_failed", in: validIn,
-			setup: func(e *failureEnv) { e.response = testfake.ProviderResponse{Output: hugeReview} }},
+			ctxWait: time.Minute,
+			setup: func(e *failureEnv) {
+				e.timeout = 30 * time.Second // the 950000-byte path is slow under -race
+				e.response = testfake.ProviderResponse{Output: hugeReview}
+			}},
 		{name: "internal_error/review cannot be set up", code: "internal_error", in: validIn,
 			cause: textCause(upstreamCanary),
 			setup: func(e *failureEnv) { e.providerErr = errors.New("provider setup: " + upstreamCanary) }},

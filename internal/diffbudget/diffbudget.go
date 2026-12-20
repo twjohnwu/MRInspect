@@ -78,6 +78,14 @@ type Options struct {
 // file was dropped.
 var ErrCannotFit = errors.New("diffbudget: diff cannot fit budget")
 
+// cannotFitError carries the full message of a budget failure and matches
+// ErrCannotFit under errors.Is without adding to the message text.
+type cannotFitError struct{ msg string }
+
+func (e cannotFitError) Error() string { return e.msg }
+
+func (e cannotFitError) Is(target error) bool { return target == ErrCannotFit }
+
 // Reduce drops whole changed files until the diff fits both configured budgets.
 func Reduce(changes []gitlab.Change, opts Options) ([]gitlab.Change, []DroppedFile, error) {
 	patterns := opts.NonReviewablePatterns
@@ -177,7 +185,7 @@ func Reduce(changes []gitlab.Change, opts Options) ([]gitlab.Change, []DroppedFi
 	}
 
 	if !fits(totalTokens, totalBytes, budget, opts.MaxDiffSizeKB) {
-		return kept, dropped, fmt.Errorf("diffbudget: diff cannot fit budget even after dropping all reducible files (tokens=%d, budget=%d)", totalTokens, budget)
+		return kept, dropped, cannotFitError{msg: fmt.Sprintf("diffbudget: diff cannot fit budget even after dropping all reducible files (tokens=%d, budget=%d)", totalTokens, budget)}
 	}
 	return kept, dropped, nil
 }

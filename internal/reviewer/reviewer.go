@@ -25,6 +25,17 @@ import (
 // ErrGenerateFailed marks a review whose every generation attempt failed.
 var ErrGenerateFailed = errors.New("reviewer: all generation attempts failed")
 
+// generateFailedError is the "all attempts failed" error. Its text is just the
+// message; it unwraps to both ErrGenerateFailed and the last attempt's error.
+type generateFailedError struct {
+	msg   string
+	cause error
+}
+
+func (e generateFailedError) Error() string { return e.msg }
+
+func (e generateFailedError) Unwrap() []error { return []error{ErrGenerateFailed, e.cause} }
+
 // ReviewNoteMarker identifies review notes owned by MRInspect.
 const ReviewNoteMarker = "<!-- mrinspect:review -->"
 
@@ -573,7 +584,10 @@ func (r *MRInspectReviewer) generateReviewWithFindings(ctx context.Context, code
 
 	if reviewContent == "" {
 		if lastErr != nil {
-			return "", FindingsResult{}, fmt.Errorf("generateReview: all attempts failed: %w", lastErr)
+			return "", FindingsResult{}, generateFailedError{
+				msg:   fmt.Sprintf("generateReview: all attempts failed: %v", lastErr),
+				cause: lastErr,
+			}
 		}
 		return "", FindingsResult{}, fmt.Errorf("generateReview: no review generated")
 	}
