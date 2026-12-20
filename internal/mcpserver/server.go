@@ -214,10 +214,6 @@ func (s *Server) reviewMR(context.Context, reviewMRInput) (*mcp.CallToolResult, 
 	return notImplemented[reviewMROutput]()
 }
 
-func (s *Server) listFindings(context.Context, listFindingsInput) (*mcp.CallToolResult, listFindingsOutput, error) {
-	return notImplemented[listFindingsOutput]()
-}
-
 func (s *Server) reviewHistory(context.Context, reviewHistoryInput) (*mcp.CallToolResult, reviewHistoryOutput, error) {
 	return notImplemented[reviewHistoryOutput]()
 }

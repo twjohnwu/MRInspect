@@ -1,9 +1,18 @@
 package mcpserver
 
-import "mrinspect/internal/reviewer"
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"sync"
+
+	"mrinspect/internal/reviewer"
+)
 
 // storeCapacity is how many review results the store keeps (REQ-04).
 const storeCapacity = 32
+
+// reviewIDBytes is the number of random bytes in a review id.
+const reviewIDBytes = 16
 
 // storedReview is one successful review_mr result held in memory.
 type storedReview struct {
@@ -16,15 +25,59 @@ type storedReview struct {
 }
 
 // reviewStore keeps the newest storeCapacity reviews, first in first out.
-type reviewStore struct{}
+type reviewStore struct {
+	mu      sync.Mutex
+	order   []string // ids, oldest first
+	reviews map[string]storedReview
+}
 
-func newReviewStore() *reviewStore { return &reviewStore{} }
+func newReviewStore() *reviewStore {
+	return &reviewStore{reviews: make(map[string]storedReview, storeCapacity)}
+}
 
-// Put stores r and returns its new review id.
-func (st *reviewStore) Put(r storedReview) string { return "" }
+// Put stores r and returns its new review id. When the store is full the
+// oldest review is dropped first.
+func (st *reviewStore) Put(r storedReview) string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	id := st.newID()
+	for len(st.order) >= storeCapacity {
+		delete(st.reviews, st.order[0])
+		st.order = st.order[1:]
+	}
+	st.order = append(st.order, id)
+	st.reviews[id] = r
+	return id
+}
+
+// newID returns an unused id: 16 random bytes as 32 lowercase hex characters,
+// so it cannot be derived from the project or MR. It panics when the system
+// random source fails rather than fall back to a weak id; the handler wrapper
+// turns that into internal_error. The caller holds st.mu.
+func (st *reviewStore) newID() string {
+	for {
+		var b [reviewIDBytes]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			panic("review id: system random source unavailable")
+		}
+		id := hex.EncodeToString(b[:])
+		if _, taken := st.reviews[id]; !taken {
+			return id
+		}
+	}
+}
 
 // Get returns the review stored under id.
-func (st *reviewStore) Get(id string) (storedReview, bool) { return storedReview{}, false }
+func (st *reviewStore) Get(id string) (storedReview, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	r, ok := st.reviews[id]
+	return r, ok
+}
 
 // Len is the number of reviews currently held.
-func (st *reviewStore) Len() int { return 0 }
+func (st *reviewStore) Len() int {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return len(st.order)
+}
