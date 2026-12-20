@@ -1,0 +1,99 @@
+package logger
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"testing"
+)
+
+const testSecret = "fake-secret-value-123"
+
+func logLines(t *testing.T, secrets []string, emit func(l *Logger)) string {
+	t.Helper()
+	var buf bytes.Buffer
+	emit(NewRedactingWithWriter(slog.LevelDebug, "", &buf, secrets))
+	return buf.String()
+}
+
+type holder struct {
+	Name string
+	Deep map[string][]string
+}
+
+func TestRedaction_RemovesSecretEverywhere(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		emit func(l *Logger)
+	}{
+		{"message", func(l *Logger) { l.Info("failed with " + testSecret) }},
+		{"warnf", func(l *Logger) { l.Warnf("failed with %s", testSecret) }},
+		{"string attr", func(l *Logger) { l.Warn("m", "error", "body "+testSecret) }},
+		{"error attr", func(l *Logger) { l.Warn("m", "error", errors.New("boom "+testSecret)) }},
+		{"wrapped error attr", func(l *Logger) { l.Info("m", "error", fmt.Errorf("wrap: %w", errors.New(testSecret))) }},
+		{"nested attr", func(l *Logger) {
+			l.Info("m", "h", holder{Name: "x", Deep: map[string][]string{"k": {"a", testSecret}}})
+		}},
+		{"group attr", func(l *Logger) { l.Info("m", slog.Group("g", slog.String("k", testSecret))) }},
+		{"slice attr", func(l *Logger) { l.Info("m", "v", []string{"a", testSecret}) }},
+		{"debug level", func(l *Logger) { l.Debug("m", "error", testSecret) }},
+		{"error level", func(l *Logger) { l.Error("m", "error", testSecret) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := logLines(t, []string{testSecret}, tc.emit)
+			if strings.Contains(out, testSecret) {
+				t.Errorf("secret leaked: %s", out)
+			}
+			if !strings.Contains(out, "[redacted]") {
+				t.Errorf("marker missing: %s", out)
+			}
+		})
+	}
+}
+
+func TestRedaction_SecretTwiceAndTwoSecrets(t *testing.T) {
+	out := logLines(t, []string{testSecret, "other-secret-456"}, func(l *Logger) {
+		l.Info(testSecret+" and "+testSecret, "k", "other-secret-456 x "+testSecret)
+	})
+	if strings.Contains(out, testSecret) || strings.Contains(out, "other-secret-456") {
+		t.Errorf("secret leaked: %s", out)
+	}
+	if n := strings.Count(out, "[redacted]"); n != 4 {
+		t.Errorf("marker count = %d, want 4: %s", n, out)
+	}
+}
+
+func TestRedaction_ShortAndEmptySecretsIgnored(t *testing.T) {
+	out := logLines(t, []string{"", "abc", "short"}, func(l *Logger) {
+		l.Info("abc short text", "k", "abc")
+	})
+	if strings.Contains(out, "[redacted]") {
+		t.Errorf("short secret was redacted: %s", out)
+	}
+}
+
+func TestRedaction_NoSecretsIsByteIdentical(t *testing.T) {
+	emit := func(l *Logger) {
+		l.Info("m", "k", "v", "err", errors.New("e"), "h", holder{Name: "n"})
+		l.Warnf("x %d", 1)
+	}
+	strip := func(s string) string { // drop the time field, the only varying part
+		var b strings.Builder
+		for _, line := range strings.Split(s, "\n") {
+			if i := strings.Index(line, `"level"`); i >= 0 {
+				line = line[i:]
+			}
+			b.WriteString(line + "\n")
+		}
+		return b.String()
+	}
+	var plain bytes.Buffer
+	emit(NewWithWriter(slog.LevelDebug, "", &plain))
+	for _, secrets := range [][]string{nil, {}, {"", "abc"}} {
+		if got, want := strip(logLines(t, secrets, emit)), strip(plain.String()); got != want {
+			t.Errorf("secrets %v: output differs\n got: %s\nwant: %s", secrets, got, want)
+		}
+	}
+}

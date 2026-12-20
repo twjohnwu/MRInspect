@@ -36,7 +36,8 @@ type Client struct {
 func NewClient(cfg config.Config, log *logger.Logger) *Client {
 	return &Client{
 		httpClient: &http.Client{
-			Timeout: time.Duration(cfg.API.TimeoutMs) * time.Millisecond,
+			Timeout:       time.Duration(cfg.API.TimeoutMs) * time.Millisecond,
+			CheckRedirect: RedirectPolicy,
 		},
 		token:   cfg.GitLabToken,
 		apiBase: cfg.GitLabAPIBase,

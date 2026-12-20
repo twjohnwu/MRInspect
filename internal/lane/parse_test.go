@@ -536,8 +536,11 @@ func TestParse_TransportErrorIsGenerateKind(t *testing.T) {
 		if got.Failure.Kind != FailureKindGenerate {
 			t.Errorf("failure Kind = %q, want %q", got.Failure.Kind, FailureKindGenerate)
 		}
-		if !strings.Contains(got.Failure.Reason, transportMessage) {
-			t.Errorf("failure Reason = %q, want transport error %q", got.Failure.Reason, transportMessage)
+		if want := "lane response generation failed after 2 attempts"; got.Failure.Reason != want {
+			t.Errorf("failure Reason = %q, want %q", got.Failure.Reason, want)
+		}
+		if strings.Contains(got.Failure.Reason, transportMessage) {
+			t.Errorf("failure Reason = %q, must not carry the provider error %q", got.Failure.Reason, transportMessage)
 		}
 		if strings.Contains(strings.ToLower(got.Failure.Reason), "parse") {
 			t.Errorf("failure Reason = %q, must not claim a parse failure", got.Failure.Reason)

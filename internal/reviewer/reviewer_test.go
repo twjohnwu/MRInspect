@@ -195,8 +195,12 @@ func TestRun_AllLanesFailedIsVisible(t *testing.T) {
 
 	note := gl.lastNote(t)
 	for laneID, laneErr := range provider.laneErrors {
-		if !strings.Contains(note, laneID) || !strings.Contains(note, laneErr.Error()) {
-			t.Errorf("posted note does not name failed lane %q and reason %q: %q", laneID, laneErr, note)
+		// The note names the lane and the attempt count, never the provider error.
+		if !strings.Contains(note, laneID) || !strings.Contains(note, "lane response generation failed after") {
+			t.Errorf("posted note does not name failed lane %q and its generation failure: %q", laneID, note)
+		}
+		if strings.Contains(note, laneErr.Error()) {
+			t.Errorf("posted note carries the provider error %q: %q", laneErr, note)
 		}
 	}
 	if !strings.Contains(note, "Verdict\nIncomplete") && !strings.Contains(note, "Verdict: Incomplete") {

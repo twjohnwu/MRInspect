@@ -198,10 +198,10 @@ func Parse(raw string, limits ParseLimits) (ParsedLane, error) {
 }
 
 func ExecuteLane(ctx context.Context, input ComposeInput, provider ai.Provider, attempts int) LaneResult {
-	return executeLaneWithOptions(ctx, input, provider, attempts, ai.GenerateOptions{}, nil)
+	return executeLaneWithOptions(ctx, input, provider, attempts, ai.GenerateOptions{}, nil, nil)
 }
 
-func executeLaneWithOptions(ctx context.Context, input ComposeInput, provider ai.Provider, attempts int, opts ai.GenerateOptions, enrichment *enrich.Executor) LaneResult {
+func executeLaneWithOptions(ctx context.Context, input ComposeInput, provider ai.Provider, attempts int, opts ai.GenerateOptions, enrichment *enrich.Executor, log WarningLogger) LaneResult {
 	composed, err := Compose(ctx, input)
 	if err != nil {
 		return failedLane(input.Lane.ID, FailureKindCompose, fmt.Sprintf("compose lane prompt: %v", err))
@@ -268,7 +268,13 @@ func executeLaneWithOptions(ctx context.Context, input ComposeInput, provider ai
 	}
 	failureReason := fmt.Sprintf("parse lane response failed after %d attempts: %v", attempts, lastErr)
 	if lastFailureKind == FailureKindGenerate {
-		failureReason = fmt.Sprintf("lane response generation failed after %d attempts: %v", attempts, lastErr)
+		// The rendered reason reaches the review note and the MCP review text, so it
+		// carries no upstream error text (which can echo credentials or request
+		// content); the detail goes to the log, where the logger redacts secrets.
+		failureReason = fmt.Sprintf("lane response generation failed after %d attempts", attempts)
+		if log != nil {
+			log.Warnf("lane %s: generation failed after %d attempts: %v", input.Lane.ID, attempts, lastErr)
+		}
 	}
 	return failedLane(input.Lane.ID, lastFailureKind, failureReason)
 }

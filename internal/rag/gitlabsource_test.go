@@ -138,3 +138,58 @@ func gitLabDigest(bytes []byte) string {
 	sum := sha256.Sum256(bytes)
 	return fmt.Sprintf("%x", sum)
 }
+
+// redirectTargets starts server A, which redirects every request to server B
+// (or, when sameHost, to its own /final path). The returned func reports the
+// PRIVATE-TOKEN header the final server saw and whether it was reached.
+func redirectTargets(t *testing.T, sameHost bool) (apiBase string, received func() (string, bool)) {
+	t.Helper()
+	var got string
+	var hit bool
+	final := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, hit = r.Header.Get("PRIVATE-TOKEN"), true
+		_, _ = w.Write([]byte("store-bytes"))
+	})
+	b := newIPv4Server(t, final)
+	t.Cleanup(b.Close)
+	var a *httptest.Server
+	a = newIPv4Server(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !sameHost {
+			http.Redirect(w, r, b.URL+"/final", http.StatusFound)
+			return
+		}
+		if r.URL.Path == "/final" {
+			final.ServeHTTP(w, r)
+			return
+		}
+		http.Redirect(w, r, a.URL+"/final", http.StatusFound)
+	}))
+	t.Cleanup(a.Close)
+	return a.URL, func() (string, bool) { return got, hit }
+}
+
+func TestGitLabSources_RedirectTokenPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		sameHost  bool
+		wantToken string
+	}{
+		{"cross-host redirect drops the token", false, ""},
+		{"same-host redirect keeps the token", true, "test-token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			apiBase, received := redirectTargets(t, tc.sameHost)
+			config := testGitLabConfig(apiBase, t.TempDir())
+			if _, err := rag.NewArtifactSource(&config).Resolve(context.Background(), rag.SourceRequest{MaxBytes: 1024}); err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			tok, hit := received()
+			if !hit {
+				t.Fatal("final server was never reached")
+			}
+			if tok != tc.wantToken {
+				t.Errorf("final server PRIVATE-TOKEN = %q, want %q", tok, tc.wantToken)
+			}
+		})
+	}
+}

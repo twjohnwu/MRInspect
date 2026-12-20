@@ -66,10 +66,14 @@ func TestEvalRun_AllLanesFailedMarksOnlyMultiFailed(t *testing.T) {
 	if results[1].Err == nil {
 		t.Errorf("multi mode-run error = nil after every lane failed; review=%q", results[1].Outcome.ReviewText)
 	} else {
-		for _, want := range []string{"3 lanes failed", laneErr.Error()} {
+		for _, want := range []string{"3 lanes failed", "lane response generation failed after"} {
 			if !strings.Contains(results[1].Err.Error(), want) {
 				t.Errorf("multi mode-run error = %q, want %q", results[1].Err, want)
 			}
+		}
+		// The provider's own error text stays in the log, not in the lane reason.
+		if strings.Contains(results[1].Err.Error(), laneErr.Error()) {
+			t.Errorf("multi mode-run error = %q, must not carry the provider error %q", results[1].Err, laneErr)
 		}
 	}
 

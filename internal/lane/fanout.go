@@ -99,6 +99,7 @@ func Fanout(ctx context.Context, input FanoutInput) (FanoutResult, error) {
 				input.Attempts,
 				ai.GenerateOptions{Model: lane.model},
 				input.Enrichment,
+				input.Logger,
 			)
 			return nil
 		})

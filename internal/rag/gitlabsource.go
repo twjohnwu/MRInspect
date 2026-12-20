@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	"mrinspect/internal/gitlab"
 )
 
 const latestPackageVersion = "latest"
@@ -126,7 +128,12 @@ func downloadGitLabStore(ctx context.Context, config *GitLabSourceConfig, path s
 	request.Header.Set("PRIVATE-TOKEN", config.Token)
 	client := config.HTTPClient
 	if client == nil {
-		client = http.DefaultClient
+		// Not http.DefaultClient: the token must not follow a redirect off host.
+		client = &http.Client{CheckRedirect: gitlab.RedirectPolicy}
+	} else if client.CheckRedirect == nil {
+		withPolicy := *client
+		withPolicy.CheckRedirect = gitlab.RedirectPolicy
+		client = &withPolicy
 	}
 	response, err := client.Do(request)
 	if err != nil {

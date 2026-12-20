@@ -251,8 +251,9 @@ func TestFanout_OneLaneFailureDoesNotAbortOthers(t *testing.T) {
 		if failure.Kind == "" {
 			t.Error("lane-two failure Kind is empty, want a named failure kind")
 		}
-		if !strings.Contains(failure.Reason, providerErr.Error()) {
-			t.Errorf("lane-two failure Reason = %q, want it to name %q", failure.Reason, providerErr)
+		// The rendered reason keeps the attempt count but not the provider text.
+		if !strings.HasPrefix(failure.Reason, "lane response generation failed after ") || strings.Contains(failure.Reason, providerErr.Error()) {
+			t.Errorf("lane-two failure Reason = %q, want the fixed generation-failure text without %q", failure.Reason, providerErr)
 		}
 	}
 }
@@ -547,4 +548,39 @@ func TestFanout_InvalidConcurrencyLogsFallback(t *testing.T) {
 	if !log.contains(`invalid MRI_LANE_CONCURRENCY "abc", using default 4`) {
 		t.Errorf("warnings = %v, want invalid concurrency fallback warning", log.warnings)
 	}
+}
+
+// warnRecorder is a WarningLogger that keeps every formatted line.
+type warnRecorder struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (w *warnRecorder) Warnf(format string, args ...any) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.lines = append(w.lines, fmt.Sprintf(format, args...))
+}
+
+// TestFanout_GenerationFailureDetailGoesToLog verifies that the provider error
+// kept out of the rendered failure reason still reaches the log.
+func TestFanout_GenerationFailureDetailGoesToLog(t *testing.T) {
+	lanes := fanoutTestLanes("lane-one", "lane-two")
+	provider := newFanoutPromptProvider(lanes)
+	provider.setError("lane-two", errors.New("provider boom for lane-two"))
+	input := fanoutTestInput(t, lanes, provider, "GEN-FAILURE-LOG-DIFF")
+	recorder := &warnRecorder{}
+	input.Logger = recorder
+
+	if _, err := Fanout(context.Background(), input); err != nil {
+		t.Fatalf("Fanout error = %v", err)
+	}
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	for _, line := range recorder.lines {
+		if strings.Contains(line, "lane-two") && strings.Contains(line, "provider boom for lane-two") {
+			return
+		}
+	}
+	t.Errorf("no log line names lane-two and its provider error; lines: %q", recorder.lines)
 }

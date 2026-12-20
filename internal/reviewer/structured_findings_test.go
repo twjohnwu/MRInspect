@@ -791,8 +791,11 @@ func TestStructuredFindings_AllModesReturnFindings(t *testing.T) {
 		if _, lanes := provider.counts(); lanes != 2 {
 			t.Errorf("lane Generate calls = %d, want 2", lanes)
 		}
-		if !strings.Contains(outcome.ReviewText, "code diff provider unavailable") {
+		if !strings.Contains(outcome.ReviewText, "Failed lane code-diff") || !strings.Contains(outcome.ReviewText, "lane response generation failed after") {
 			t.Errorf("ReviewText does not name the failed lane: %q", outcome.ReviewText)
+		}
+		if strings.Contains(outcome.ReviewText, "code diff provider unavailable") {
+			t.Errorf("ReviewText carries the provider error: %q", outcome.ReviewText)
 		}
 		if !outcome.Findings.Available || !outcome.Findings.Partial {
 			t.Errorf("findings available=%t partial=%t, want true/true", outcome.Findings.Available, outcome.Findings.Partial)

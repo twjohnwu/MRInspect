@@ -403,7 +403,8 @@ type failureEnv struct {
 	gl          *testfake.FakeGitLabClient
 	cfg         config.Config
 	response    testfake.ProviderResponse
-	providerErr error // when set, ProviderFor fails
+	responses   []testfake.ProviderResponse // queued before response, when set
+	providerErr error                       // when set, ProviderFor fails
 	timeout     time.Duration
 	log         *syncBuffer
 
@@ -444,7 +445,7 @@ func (e *failureEnv) deps() Deps {
 		if e.providerErr != nil {
 			return nil, e.providerErr
 		}
-		p := &testfake.FakeProvider{DefaultResponse: e.response}
+		p := &testfake.FakeProvider{Responses: e.responses, DefaultResponse: e.response}
 		e.mu.Lock()
 		e.providers = append(e.providers, p)
 		e.mu.Unlock()

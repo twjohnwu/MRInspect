@@ -45,6 +45,14 @@ func (v callValidator) GetMRIID() string        { return v.mrIID }
 func (v callValidator) GetSourceBranch() string { return "" }
 func (v callValidator) GetTargetBranch() string { return "" }
 
+// CredentialSecrets lists the credential values the config holds: the GitLab
+// token, the AI provider key and the RAG embedding key. Every logger of the mcp
+// subcommand redacts them, because upstream error text that reaches the log
+// can echo a credential.
+func CredentialSecrets(cfg config.Config) []string {
+	return []string{cfg.GitLabToken, cfg.AIProviderKey, cfg.RAGEmbedding.Key}
+}
+
 // newCallLogger builds the logger of one review_mr call. It is created fresh
 // per call so its counters start at zero (REQ-03 / S-21).
 func newCallLogger(deps Deps, cfg config.Config) *logger.Logger {
@@ -56,7 +64,7 @@ func newCallLogger(deps Deps, cfg config.Config) *logger.Logger {
 	if deps.LogWriter != nil {
 		w = deps.LogWriter
 	}
-	return logger.NewWithWriter(level, cfg.MetricsFile, w)
+	return logger.NewRedactingWithWriter(level, cfg.MetricsFile, w, CredentialSecrets(deps.Cfg))
 }
 
 // newCallReviewer builds the reviewer for one review_mr call from the forced

@@ -34,7 +34,7 @@ func runMCP(ctx context.Context, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "mcp: configuration error: %v\n", err)
 		return 1
 	}
-	log := logger.NewWithWriter(logLevel(cfg), "", stderr)
+	log := logger.NewRedactingWithWriter(logLevel(cfg), "", stderr, mcpserver.CredentialSecrets(cfg))
 
 	mcpCfg, warns, err := mcpserver.LoadConfig(os.LookupEnv, func() (int, error) {
 		return lookupTokenUser(ctx, cfg)

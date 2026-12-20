@@ -56,7 +56,7 @@ func New(deps Deps) (*Server, error) {
 	s := &Server{
 		deps:   deps,
 		srv:    mcp.NewServer(&mcp.Implementation{Name: "mrinspect", Version: "0.0.0"}, nil),
-		log:    logger.NewWithWriter(slog.LevelInfo, "", w),
+		log:    logger.NewRedactingWithWriter(slog.LevelInfo, "", w, CredentialSecrets(deps.Cfg)),
 		store:  newReviewStore(),
 		permit: make(chan struct{}, 1),
 	}
