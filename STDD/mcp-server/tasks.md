@@ -43,7 +43,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`。
 - Verification command: `go test ./internal/mcpserver/ -run 'TestConfig_InvalidStartupIsRejected|TestConfig_RAGSourcesUseMCPSettings' -count=1 -v`
 
-## T4 `[ ]` `S-05` [NEW] server 骨架與三個工具的宣告
+## T4 `[wip]` `S-05` [NEW] server 骨架與三個工具的宣告
 
 - 檔案：`internal/mcpserver/server.go`（NEW）、`internal/mcpserver/errors.go`（NEW）、`internal/mcpserver/items.go`（NEW）、`internal/reviewer/findings_block.go`（MODIFY：`blockFinding`、`blockPayload`、`encodeFindingsBlock` 與三個常數改為匯出，新增 `BlockFindings`；名稱見 design-be.md「模組配置」）、`internal/mcpserver/server_test.go`（NEW）
 - RED：`TestServer_ListsThreeReadOnlyTools`（REQ-02 / S-05）。stub：`New` 回傳沒有註冊任何工具的 server。
