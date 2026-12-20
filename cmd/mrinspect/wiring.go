@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"log/slog"
 
 	"mrinspect/internal/config"
@@ -54,4 +55,11 @@ func newReviewRAG(repoRoot string, registry resources.Registry, modelLimits map[
 		FullLoader:       deps.FullLoader,
 		ModelLimits:      modelLimits,
 	}
+}
+
+// newCILogger builds the logger of the review and eval paths, writing to w.
+// It redacts the same credentials as the mcp logger: lane failure detail goes
+// to this log, and upstream error text can echo a credential.
+func newCILogger(cfg config.Config, w io.Writer) *logger.Logger {
+	return logger.NewRedactingWithWriter(logLevel(cfg), cfg.MetricsFile, w, config.CredentialSecrets(cfg))
 }

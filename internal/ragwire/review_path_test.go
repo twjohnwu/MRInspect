@@ -81,9 +81,13 @@ func TestReviewPath_StoreResolutionFailureNamesReason(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RetrieveForReview: %v", err)
 	}
-	want := "store unavailable: " + resolverFailure.Error()
-	if !slices.ContainsFunc(state.Degraded, func(entry string) bool { return strings.Contains(entry, want) }) {
-		t.Errorf("Degraded = %#v, want named store resolution failure %q", state.Degraded, want)
+	// The rendered entry is fixed text; the resolver error goes to the log.
+	want := "store unavailable"
+	if !slices.Contains(state.Degraded, want) {
+		t.Errorf("Degraded = %#v, want fixed store resolution failure %q", state.Degraded, want)
+	}
+	if slices.ContainsFunc(state.Degraded, func(entry string) bool { return strings.Contains(entry, resolverFailure.Error()) }) {
+		t.Errorf("Degraded = %#v carries the resolver error", state.Degraded)
 	}
 }
 
@@ -153,5 +157,35 @@ func TestS10_ProviderMissingDegradesThroughWiring(t *testing.T) {
 	reason := strings.Join(state.Degraded, " | ")
 	if !strings.Contains(reason, "MRI_EMBED_PROVIDER") {
 		t.Errorf("Degraded = %q, want missing provider initialization reason containing MRI_EMBED_PROVIDER", reason)
+	}
+}
+
+func TestDirectPathChunksConfinesToSetRoot(t *testing.T) {
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(tmp, "outside.md")
+	if err := os.WriteFile(outside, []byte("SENTINEL-OUTSIDE"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(root, "inside.md")
+	if err := os.WriteFile(inside, []byte("inside"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	escape := filepath.Join(root, "escape.md")
+	if err := os.Symlink(outside, escape); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+
+	chunks, skipped := directPathChunks(resources.Set{Name: "s", Root: root, Paths: []string{escape, inside}})
+	for _, chunk := range chunks {
+		if strings.Contains(chunk.Text, "SENTINEL-OUTSIDE") {
+			t.Errorf("chunk from %q carries content outside the set root", chunk.Source)
+		}
+	}
+	if len(chunks) != 1 || skipped != 1 {
+		t.Errorf("want 1 chunk and 1 skipped file, got %d chunks and %d skipped", len(chunks), skipped)
 	}
 }

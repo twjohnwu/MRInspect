@@ -3,7 +3,6 @@ package reviewer
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"mrinspect/internal/gitlab"
 	"mrinspect/internal/lane"
@@ -21,7 +20,10 @@ func (r *MRInspectReviewer) generateMultiReview(ctx context.Context, codeDiff st
 	if err != nil || len(registry.Lanes) == 0 {
 		reason := "lanes configuration missing"
 		if err != nil {
-			reason = fmt.Sprintf("lanes configuration could not be loaded: %v", err)
+			// The load error can quote file bytes and paths, so the rendered reason is
+			// fixed text and the detail goes to the log.
+			reason = "lanes configuration could not be loaded"
+			r.log.Warn("lanes configuration could not be loaded", "error", err.Error())
 		}
 		// A/S-64 forbids silently replacing a failed prompt composition with a
 		// legacy template. This is a separate, named configuration-level fallback.
@@ -115,7 +117,7 @@ func hasEnabledLane(lanes []lane.Lane) bool {
 
 func normativeEvictionFailure(failures []lane.LaneFailure) (lane.LaneFailure, bool) {
 	for _, failure := range failures {
-		if strings.Contains(failure.Reason, "normative section evicted") {
+		if failure.NormativeEvicted {
 			return failure, true
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"sync"
 
@@ -78,7 +79,7 @@ func (r *resolvingRetriever) Retrieve(ctx context.Context, query rag.Query) (rag
 	resolution, err := r.store.resolve(ctx)
 	if err != nil {
 		degraded := degradedEntries(resolution.Degraded)
-		degraded = append(degraded, fmt.Sprintf("store unavailable: %v", err))
+		degraded = append(degraded, storeUnavailable(err))
 		return rag.Result{Degraded: degraded}, nil
 	}
 
@@ -92,7 +93,7 @@ func (r *resolvingRetriever) Retrieve(ctx context.Context, query rag.Query) (rag
 	if err != nil {
 		return rag.Result{}, err
 	}
-	result.Degraded = append(degradedEntries(resolution.Degraded), result.Degraded...)
+	result.Degraded = append(degradedEntries(resolution.Degraded), sanitizeRetrieverDegraded(result.Degraded)...)
 	return result, nil
 }
 
@@ -128,7 +129,8 @@ func (l resourceFullLoader) LoadFull(ctx context.Context, setRefs []string) (rag
 			}
 			content, err := readConfined(set.Root, path)
 			if err != nil {
-				result.Degraded = append(result.Degraded, fmt.Sprintf("full resource %q unavailable: %v", path, err))
+				slog.Warn("full resource unreadable", "set", set.Name, "path", path, "error", err.Error())
+				result.Degraded = append(result.Degraded, fmt.Sprintf("full resource %q unavailable: %s", resourceName(set, path), resourceCause(err)))
 				continue
 			}
 			result.Docs = append(result.Docs, rag.FullDoc{
@@ -145,12 +147,14 @@ func fullSetFiles(set resources.Set) ([]string, []string, error) {
 	var degraded []string
 	for _, path := range set.Paths {
 		if _, err := pathconfine.Resolve(set.Root, path); err != nil {
-			degraded = append(degraded, fmt.Sprintf("full resource path %q unavailable: %v", path, err))
+			slog.Warn("full resource path unavailable", "set", set.Name, "path", path, "error", err.Error())
+			degraded = append(degraded, fmt.Sprintf("full resource path %q unavailable: %s", resourceName(set, path), resourceCause(err)))
 			continue
 		}
 		info, err := os.Stat(path)
 		if err != nil {
-			degraded = append(degraded, fmt.Sprintf("full resource path %q unavailable: %v", path, err))
+			slog.Warn("full resource path unavailable", "set", set.Name, "path", path, "error", err.Error())
+			degraded = append(degraded, fmt.Sprintf("full resource path %q unavailable: %s", resourceName(set, path), resourceCause(err)))
 			continue
 		}
 		if info.Mode().IsRegular() {
@@ -161,7 +165,7 @@ func fullSetFiles(set resources.Set) ([]string, []string, error) {
 			directories = append(directories, path)
 			continue
 		}
-		degraded = append(degraded, fmt.Sprintf("full resource path %q is not a regular file or directory", path))
+		degraded = append(degraded, fmt.Sprintf("full resource path %q is not a regular file or directory", resourceName(set, path)))
 	}
 
 	walked, err := intake.Walk(intake.WalkOptions{
@@ -171,7 +175,7 @@ func fullSetFiles(set resources.Set) ([]string, []string, error) {
 		return nil, nil, fmt.Errorf("LoadFull: walk resource set %q: %w", set.Name, err)
 	}
 	for _, skipped := range walked.Skipped {
-		degraded = append(degraded, fmt.Sprintf("full resource %q skipped: %s", skipped.Path, skipped.Reason))
+		degraded = append(degraded, fmt.Sprintf("full resource %q skipped: %s", resourceName(set, skipped.Path), skipped.Reason))
 	}
 	return append(directFiles, walked.Files...), degraded, nil
 }

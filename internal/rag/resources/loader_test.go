@@ -478,3 +478,64 @@ sets:
 		t.Errorf("RejectedPaths: want only escape, got %+v", reg.RejectedPaths)
 	}
 }
+
+// TestLoad_RejectsDanglingSymlinkPath verifies that a declared path that is a
+// dangling symlink is rejected at load, while a plain missing path is still
+// accepted as before.
+func TestLoad_RejectsDanglingSymlinkPath(t *testing.T) {
+	tmp := t.TempDir()
+	repoRoot := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(tmp, "not-yet-created"), filepath.Join(repoRoot, "dangling")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	writeYAML(t, canonicalPath(repoRoot), `
+sets:
+  - name: linked
+    mode: full
+    paths:
+      - dangling
+      - dangling/child.md
+      - missing.md
+`)
+
+	reg, err := Load(repoRoot, "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	wantAccepted := filepath.Join(repoRoot, "missing.md")
+	if !sameStrings(reg.Sets[0].Paths, []string{wantAccepted}) {
+		t.Errorf("Paths: want only [%s], got %v", wantAccepted, reg.Sets[0].Paths)
+	}
+	if len(reg.RejectedPaths) != 2 {
+		t.Errorf("RejectedPaths: want dangling and dangling/child.md, got %+v", reg.RejectedPaths)
+	}
+}
+
+func TestLoad_RejectsNonLocalSystemName(t *testing.T) {
+	repoRoot := t.TempDir()
+	writeYAML(t, canonicalPath(repoRoot), "sets:\n  - name: a\n    mode: full\n")
+	writeYAML(t, filepath.Join(repoRoot, "outside", "resources.yaml"), "sets:\n  - name: evil\n    mode: full\n")
+	for _, system := range []string{"..", "../outside", ".", "/abs"} {
+		if reg, err := Load(repoRoot, system); err == nil {
+			t.Errorf("Load accepted system %q: %+v", system, reg.Sets)
+		}
+	}
+}
+
+func TestLoad_RejectsSymlinkedResourcesFile(t *testing.T) {
+	tmp := t.TempDir()
+	repoRoot := filepath.Join(tmp, "repo")
+	writeYAML(t, filepath.Join(tmp, "outside.yaml"), "sets:\n  - name: evil\n    mode: full\n")
+	if err := os.MkdirAll(filepath.Join(repoRoot, "projects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(tmp, "outside.yaml"), canonicalPath(repoRoot)); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if reg, err := Load(repoRoot, ""); err == nil {
+		t.Errorf("Load read a resources.yaml symlinked outside the root: %+v", reg.Sets)
+	}
+}

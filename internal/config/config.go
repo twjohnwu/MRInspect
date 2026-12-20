@@ -333,3 +333,11 @@ func parseBoundedInt(key string, def, lo, hi int) (int, error) {
 	}
 	return n, nil
 }
+
+// CredentialSecrets lists the credential values the config holds: the GitLab
+// token, the AI provider key and the RAG embedding key. Every logger that can
+// receive upstream error text redacts them, because that text can echo a
+// credential.
+func CredentialSecrets(cfg Config) []string {
+	return []string{cfg.GitLabToken, cfg.AIProviderKey, cfg.RAGEmbedding.Key}
+}

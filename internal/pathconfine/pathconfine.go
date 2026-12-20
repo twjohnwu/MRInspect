@@ -7,6 +7,7 @@ package pathconfine
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -42,4 +43,14 @@ func Resolve(root, candidate string) (string, error) {
 		return "", fmt.Errorf("%w: %q", ErrEscapesRoot, candidate)
 	}
 	return realCandidate, nil
+}
+
+// ReadFile reads candidate only when it resolves inside root (see Resolve).
+// A missing file yields an error wrapping fs.ErrNotExist.
+func ReadFile(root, candidate string) ([]byte, error) {
+	resolved, err := Resolve(root, candidate)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(resolved)
 }

@@ -2,6 +2,8 @@ package logger
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -95,5 +97,62 @@ func TestRedaction_NoSecretsIsByteIdentical(t *testing.T) {
 		if got, want := strip(logLines(t, secrets, emit)), strip(plain.String()); got != want {
 			t.Errorf("secrets %v: output differs\n got: %s\nwant: %s", secrets, got, want)
 		}
+	}
+}
+
+type formatterErr struct{ detail string }
+
+func (e formatterErr) Error() string { return "formatter error: " + e.detail }
+
+// Format renders something other than Error(), as fmt.Formatter allows; the
+// log handler writes Error().
+func (e formatterErr) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte("formatted")) }
+
+type withBytes struct {
+	Name string
+	Raw  []byte
+}
+
+type secretHolder struct{ Token *string }
+
+type outerHolder struct {
+	Label string
+	Inner secretHolder
+}
+
+func TestRedaction_ValueTypesDoNotMatter(t *testing.T) {
+	htmlSecret := "tok&en<with>html-chars-1"
+	quoted := `quote"and\back-slash-9`
+	for _, tc := range []struct {
+		name   string
+		secret string
+		emit   func(l *Logger)
+		extra  []string // other renderings of the secret that must not appear
+	}{
+		{"bytes alone", testSecret, func(l *Logger) { l.Info("m", "b", []byte("x "+testSecret)) },
+			[]string{base64.StdEncoding.EncodeToString([]byte("x " + testSecret))}},
+		{"bytes in struct", testSecret, func(l *Logger) { l.Info("m", "h", withBytes{Name: "n", Raw: []byte(testSecret)}) },
+			[]string{base64.StdEncoding.EncodeToString([]byte(testSecret))}},
+		{"formatter error", testSecret, func(l *Logger) { l.Info("m", "error", formatterErr{detail: testSecret}) }, nil},
+		{"nested pointer with html chars", htmlSecret, func(l *Logger) {
+			s := "x " + htmlSecret
+			l.Info("m", "h", outerHolder{Label: "l", Inner: secretHolder{Token: &s}})
+		}, nil},
+		{"html chars in plain string", htmlSecret, func(l *Logger) { l.Info("m "+htmlSecret, "k", htmlSecret) }, nil},
+		{"quote and backslash", quoted, func(l *Logger) { l.Info("m", "k", "a "+quoted, "h", holder{Name: quoted}) }, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := logLines(t, []string{tc.secret}, tc.emit)
+			escaped, _ := json.Marshal(tc.secret)
+			for _, form := range append([]string{tc.secret, strings.Trim(string(escaped), `"`)}, tc.extra...) {
+				if strings.Contains(out, form) {
+					t.Errorf("secret form %q leaked: %s", form, out)
+				}
+			}
+			var record map[string]any
+			if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &record); err != nil {
+				t.Errorf("redacted record is not valid JSON: %v: %s", err, out)
+			}
+		})
 	}
 }

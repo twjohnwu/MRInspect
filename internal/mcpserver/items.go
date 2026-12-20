@@ -36,24 +36,25 @@ func isHiddenRune(r rune) bool {
 	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029'
 }
 
-// toItems returns a copy of in with stripControl applied to every string field
-// and every ReportedBy element. A non-nil input never yields nil.
+// toItems returns a copy of in with stripLineControl applied to every string
+// field and every ReportedBy element: item strings are single-line values; only
+// review_text keeps \n and \t. A non-nil input never yields nil.
 func toItems(in []reviewer.BlockFinding) []reviewer.BlockFinding {
 	if in == nil {
 		return nil
 	}
 	out := make([]reviewer.BlockFinding, len(in))
 	for i, f := range in {
-		f.Title = stripControl(f.Title)
-		f.Severity = stripControl(f.Severity)
-		f.Rationale = stripControl(f.Rationale)
-		f.File = stripControl(f.File)
-		f.Category = stripControl(f.Category)
-		f.Suggestion = stripControl(f.Suggestion)
+		f.Title = stripLineControl(f.Title)
+		f.Severity = stripLineControl(f.Severity)
+		f.Rationale = stripLineControl(f.Rationale)
+		f.File = stripLineControl(f.File)
+		f.Category = stripLineControl(f.Category)
+		f.Suggestion = stripLineControl(f.Suggestion)
 		if f.ReportedBy != nil {
 			by := make([]string, len(f.ReportedBy))
 			for j, r := range f.ReportedBy {
-				by[j] = stripControl(r)
+				by[j] = stripLineControl(r)
 			}
 			f.ReportedBy = by
 		}

@@ -39,7 +39,7 @@ func TestStripLineControl(t *testing.T) {
 // dirty value and fails when toItems leaves one of them dirty. A string field
 // added to BlockFinding is covered without touching this test.
 func TestToItems_CleansEveryStringField(t *testing.T) {
-	const dirty = "x\x00\u202e\u200b\u2028y"
+	const dirty = "x\x00\u202e\u200b\u2028\n\ty"
 	var f reviewer.BlockFinding
 	fillStrings(t, reflect.ValueOf(&f).Elem(), dirty)
 
@@ -120,12 +120,12 @@ func TestHistoryOutput_StringFieldsAreAccountedFor(t *testing.T) {
 				continue
 			}
 			if _, ok := decisions[typ.Name()+"."+f.Name]; !ok {
-				t.Errorf("string field %s.%s has no decision: clean it with stripControl or list it as fixed", typ.Name(), f.Name)
+				t.Errorf("string field %s.%s has no decision: clean it with stripLineControl or list it as fixed", typ.Name(), f.Name)
 			}
 		}
 	}
 
-	e := newHistoryEntry(gitlab.Note{ID: 1, CreatedAt: "2026-\u202e01\x00", UpdatedAt: "\u200b2026-02\x07"})
+	e := newHistoryEntry(gitlab.Note{ID: 1, CreatedAt: "2026-\u202e01\x00\n", UpdatedAt: "\u200b2026-02\x07\t"})
 	if e.CreatedAt != "2026-01" || e.UpdatedAt != "2026-02" {
 		t.Errorf("created_at/updated_at = %q/%q, want the cleaned values", e.CreatedAt, e.UpdatedAt)
 	}

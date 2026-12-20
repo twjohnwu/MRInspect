@@ -5,11 +5,13 @@ package ragwire
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 
 	"mrinspect/internal/config"
 	"mrinspect/internal/lane"
+	"mrinspect/internal/pathconfine"
 	"mrinspect/internal/rag"
 	"mrinspect/internal/rag/resources"
 	_ "mrinspect/internal/rag/sqlite"
@@ -50,7 +52,7 @@ func (p *ReviewPath) RetrieveForReview(ctx context.Context, diff string) (review
 	resolution, err := p.store.resolve(ctx)
 	if err != nil {
 		degraded := degradedEntries(resolution.Degraded)
-		degraded = append(degraded, fmt.Sprintf("store unavailable: %v", err))
+		degraded = append(degraded, storeUnavailable(err))
 		return reviewer.ReviewRAGState{Degraded: degraded}, nil
 	}
 	state := reviewer.ReviewRAGState{
@@ -85,7 +87,7 @@ func retrieveResourceSets(ctx context.Context, retriever rag.Retriever, sets []r
 			return fmt.Errorf("retrieve resource set %q: %w", set.Name, err)
 		}
 		state.Chunks = append(state.Chunks, result.Chunks...)
-		state.Degraded = append(state.Degraded, result.Degraded...)
+		state.Degraded = append(state.Degraded, sanitizeRetrieverDegraded(result.Degraded)...)
 		if len(state.Chunks) == chunksBefore {
 			chunks, skipped := directPathChunks(set)
 			state.Chunks = append(state.Chunks, chunks...)
@@ -123,7 +125,7 @@ func withRAGEmbeddingConfig(reviewConfig ReviewPathConfig) ReviewPathConfig {
 func degradedEntries(entries []rag.DegradedEntry) []string {
 	degraded := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		degraded = append(degraded, fmt.Sprintf("%s: %v", entry.Source, entry.Err))
+		degraded = append(degraded, sourceDegraded(entry))
 	}
 	return degraded
 }
@@ -140,15 +142,25 @@ func loadStoreProvenance(ctx context.Context, path string, state *reviewer.Revie
 // directPathChunks covers a store assembled from an explicit file path. The
 // indexer's walker intentionally treats a root file as a non-candidate, while
 // a review still needs that declared resource to be observable.
+// Every read is confined to set.Root, so a path that resolves elsewhere at read
+// time (a symlink retargeted after load) is counted as skipped, never read.
 func directPathChunks(set resources.Set) ([]rag.Chunk, int) {
 	chunks := make([]rag.Chunk, 0)
 	skipped := 0
 	for _, path := range set.Paths {
-		info, err := os.Stat(path)
+		real, err := pathconfine.Resolve(set.Root, path)
+		if errors.Is(err, pathconfine.ErrEscapesRoot) {
+			skipped++
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		info, err := os.Stat(real)
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		bytes, err := os.ReadFile(path)
+		bytes, err := os.ReadFile(real)
 		if err != nil {
 			skipped++
 			continue

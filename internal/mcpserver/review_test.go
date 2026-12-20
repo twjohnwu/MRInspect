@@ -798,7 +798,7 @@ func TestReviewMR_UnavailableFindingsCarryNoCount(t *testing.T) {
 		cfg := fixtureConfig(t)
 		cfg.Projects = config.ProjectsConfig{
 			Directory:    filepath.Join(root, "projects"),
-			RegistryFile: filepath.Join(root, "registry.yaml"),
+			RegistryFile: filepath.Join(root, "projects", "registry.yaml"),
 		}
 		var mu sync.Mutex
 		var providers []*testfake.FakeProvider
@@ -911,7 +911,7 @@ func writeMultiLaneFixture(t *testing.T, laneID string) string {
 	files := map[string]string{
 		filepath.Join(projectsDir, "_lanes", laneID+".tmpl.md"): multiLaneTemplatePrefix + laneID,
 		filepath.Join(projectsDir, "default", "system.yaml"):    "name: default\n",
-		filepath.Join(root, "registry.yaml"):                    "defaultSystem: default\n",
+		filepath.Join(projectsDir, "registry.yaml"):             "defaultSystem: default\n",
 		filepath.Join(projectsDir, "lanes.yaml"): fmt.Sprintf(
 			"lanes:\n  - id: %s\n    enabled: true\n    template: %q\n    intent: review %s\n    resources:\n      sets: []\n      tags: []\n",
 			laneID, filepath.Join(projectsDir, "_lanes", laneID+".tmpl.md"), laneID),

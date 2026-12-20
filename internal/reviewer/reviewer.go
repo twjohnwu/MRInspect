@@ -741,7 +741,9 @@ func (r *MRInspectReviewer) retrieveReviewRAG(ctx context.Context, codeDiff stri
 
 	state, err := r.rag.ReviewPath.RetrieveForReview(ctx, codeDiff)
 	if err != nil {
-		state.Degraded = append(state.Degraded, fmt.Sprintf("RAG retrieval failed: %v", err))
+		// The error can carry store paths; the footer gets fixed text, the log the detail.
+		r.log.Warn("RAG retrieval failed", "error", err.Error())
+		state.Degraded = append(state.Degraded, "RAG retrieval failed")
 	}
 	r.rag.State = state
 }

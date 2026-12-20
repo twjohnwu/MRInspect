@@ -1,9 +1,10 @@
 package logger
 
 import (
-	"context"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"sort"
 	"strings"
@@ -17,15 +18,25 @@ const redactedMarker = "[redacted]"
 // real credentials (access tokens, API keys) are far longer than this.
 const minSecretLen = 6
 
-// redactor replaces secret strings in log text.
+// redactor replaces secret strings in rendered log records.
+//
+// Redaction runs on the final bytes of each record, after the JSON handler has
+// rendered it, so the type of an attribute value (string, error, struct,
+// pointer, map) does not matter. Each secret is replaced in its raw form and in
+// its JSON-escaped forms (quotes, backslashes, control characters, and the
+// \u0026 \u003c \u003e escapes of &, < and >). One value type is rendered
+// differently before it reaches the bytes: a []byte becomes base64, so
+// replaceAttr turns a []byte holding a secret into text first.
+//
+// Out of scope: encoded forms of a secret (base64, URL-encoding, hex) other
+// than that []byte case, and a secret split across attributes or records.
 type redactor struct {
 	replacer *strings.Replacer
 	secrets  []string
 }
 
-// newRedactor keeps the secrets of at least minSecretLen bytes, longest first
-// so a secret that contains another one is replaced whole. It returns nil when
-// nothing is left to redact.
+// newRedactor keeps the secrets of at least minSecretLen bytes. It returns nil
+// when nothing is left to redact.
 func newRedactor(secrets []string) *redactor {
 	var kept []string
 	seen := map[string]bool{}
@@ -38,15 +49,46 @@ func newRedactor(secrets []string) *redactor {
 	if len(kept) == 0 {
 		return nil
 	}
-	sort.SliceStable(kept, func(i, j int) bool { return len(kept[i]) > len(kept[j]) })
-	pairs := make([]string, 0, 2*len(kept))
-	for _, s := range kept {
-		pairs = append(pairs, s, redactedMarker)
+	// Longest form first, so a secret that contains another one is replaced whole.
+	forms := secretForms(kept)
+	sort.SliceStable(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
+	pairs := make([]string, 0, 2*len(forms))
+	for _, form := range forms {
+		pairs = append(pairs, form, redactedMarker)
 	}
 	return &redactor{replacer: strings.NewReplacer(pairs...), secrets: kept}
 }
 
-func (r *redactor) text(s string) string { return r.replacer.Replace(s) }
+// secretForms returns every distinct rendering of each secret that can appear
+// in a JSON log line.
+func secretForms(secrets []string) []string {
+	var forms []string
+	seen := map[string]bool{}
+	add := func(form string) {
+		if len(form) >= minSecretLen && !seen[form] {
+			seen[form] = true
+			forms = append(forms, form)
+		}
+	}
+	for _, s := range secrets {
+		add(s)
+		add(jsonEscaped(s, true))
+		add(jsonEscaped(s, false))
+	}
+	return forms
+}
+
+// jsonEscaped returns s as it appears between the quotes of a JSON string,
+// with or without encoding/json's HTML escaping of &, < and >.
+func jsonEscaped(s string, escapeHTML bool) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(escapeHTML)
+	if err := enc.Encode(s); err != nil {
+		return s
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(buf.String(), "\n"), `"`)[1:]
+}
 
 func (r *redactor) contains(s string) bool {
 	for _, secret := range r.secrets {
@@ -57,63 +99,39 @@ func (r *redactor) contains(s string) bool {
 	return false
 }
 
-// attr returns a with every secret removed from its key and value. Strings and
-// groups are handled directly. Any other value (an error, a struct, a map) is
-// checked through its formatted and its JSON form, and replaced by the
-// redacted text only when a secret shows up, so clean values keep their shape.
-func (r *redactor) attr(a slog.Attr) slog.Attr {
-	a.Value = a.Value.Resolve()
-	a.Key = r.text(a.Key)
-	switch a.Value.Kind() {
-	case slog.KindString:
-		a.Value = slog.StringValue(r.text(a.Value.String()))
-	case slog.KindGroup:
-		group := a.Value.Group()
-		redacted := make([]slog.Attr, len(group))
-		for i, member := range group {
-			redacted[i] = r.attr(member)
-		}
-		a.Value = slog.GroupValue(redacted...)
-	case slog.KindAny:
-		v := a.Value.Any()
-		formatted := fmt.Sprintf("%+v", v)
-		if r.contains(formatted) {
-			a.Value = slog.StringValue(r.text(formatted))
-		} else if encoded, err := json.Marshal(v); err == nil && r.contains(string(encoded)) {
-			a.Value = slog.StringValue(r.text(string(encoded)))
-		}
+// replaceAttr is the handler's ReplaceAttr: it makes a value whose JSON form
+// hides a secret (a []byte, alone or inside a struct, encodes as base64)
+// render as its text form, which the byte-level pass then redacts. A value
+// whose JSON form already shows the secret keeps its shape.
+func (r *redactor) replaceAttr(_ []string, a slog.Attr) slog.Attr {
+	if a.Value.Kind() != slog.KindAny {
+		return a
 	}
+	v := a.Value.Any()
+	if _, isError := v.(error); isError {
+		return a
+	}
+	shown := fmt.Sprintf("%s", v)
+	if !r.contains(shown) {
+		return a
+	}
+	if encoded, err := json.Marshal(v); err == nil && r.contains(string(encoded)) {
+		return a
+	}
+	a.Value = slog.StringValue(shown)
 	return a
 }
 
-// redactingHandler wraps a slog.Handler and redacts every record before the
-// wrapped handler sees it.
-type redactingHandler struct {
-	inner slog.Handler
-	r     *redactor
+// redactingWriter redacts each Write. The JSON handler writes one complete
+// record per Write, so a secret never straddles two calls.
+type redactingWriter struct {
+	w io.Writer
+	r *redactor
 }
 
-func (h redactingHandler) Enabled(ctx context.Context, level slog.Level) bool {
-	return h.inner.Enabled(ctx, level)
-}
-
-func (h redactingHandler) Handle(ctx context.Context, rec slog.Record) error {
-	out := slog.NewRecord(rec.Time, rec.Level, h.r.text(rec.Message), rec.PC)
-	rec.Attrs(func(a slog.Attr) bool {
-		out.AddAttrs(h.r.attr(a))
-		return true
-	})
-	return h.inner.Handle(ctx, out)
-}
-
-func (h redactingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	redacted := make([]slog.Attr, len(attrs))
-	for i, a := range attrs {
-		redacted[i] = h.r.attr(a)
+func (rw redactingWriter) Write(p []byte) (int, error) {
+	if _, err := io.WriteString(rw.w, rw.r.replacer.Replace(string(p))); err != nil {
+		return 0, err
 	}
-	return redactingHandler{inner: h.inner.WithAttrs(redacted), r: h.r}
-}
-
-func (h redactingHandler) WithGroup(name string) slog.Handler {
-	return redactingHandler{inner: h.inner.WithGroup(name), r: h.r}
+	return len(p), nil
 }

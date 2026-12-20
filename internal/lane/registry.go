@@ -1,11 +1,13 @@
 package lane
 
 import (
+	"errors"
 	"fmt"
-	"os"
+	"io/fs"
 	"path/filepath"
 
 	"gopkg.in/yaml.v3"
+	"mrinspect/internal/pathconfine"
 )
 
 type fileRegistry struct {
@@ -74,7 +76,12 @@ func Load(repoRoot, system string) (Registry, error) {
 		return Registry{}, fmt.Errorf("Load: system name %q must be a relative path inside the projects directory", system)
 	}
 
-	canonical, found, err := loadFile(filepath.Join(root, "projects", "lanes.yaml"))
+	projectsDir := filepath.Join(root, "projects")
+	if _, err := pathconfine.Resolve(root, projectsDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Registry{}, fmt.Errorf("Load: projects directory: %w", err)
+	}
+
+	canonical, found, err := loadFile(projectsDir, filepath.Join(projectsDir, "lanes.yaml"))
 	if err != nil {
 		return Registry{}, fmt.Errorf("Load: canonical lanes: %w", err)
 	}
@@ -84,7 +91,7 @@ func Load(repoRoot, system string) (Registry, error) {
 
 	lanes := canonical
 	if system != "" {
-		overlay, found, err := loadFile(filepath.Join(root, "projects", system, "lanes.yaml"))
+		overlay, found, err := loadFile(projectsDir, filepath.Join(projectsDir, system, "lanes.yaml"))
 		if err != nil {
 			return Registry{}, fmt.Errorf("Load: system lanes: %w", err)
 		}
@@ -120,9 +127,11 @@ func checkTemplate(root string, declaration Lane) error {
 	return nil
 }
 
-func loadFile(path string) ([]Lane, bool, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
+// loadFile reads one lanes.yaml, confined to projectsDir so a symlinked file
+// cannot pull in content from outside the projects tree.
+func loadFile(projectsDir, path string) ([]Lane, bool, error) {
+	data, err := pathconfine.ReadFile(projectsDir, path)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
 	if err != nil {

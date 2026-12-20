@@ -65,6 +65,8 @@ func TestReviewMR_LogRedactsCredentials(t *testing.T) {
 			e.response = testfake.ProviderResponse{Err: aiErr}
 		}, "retrying AI call"},
 		{"self-reflection failure, reflect", modeReflect, func(t *testing.T, e *failureEnv) {
+			// The registry lives inside the projects directory, where reads are confined.
+			e.cfg.Projects.RegistryFile = filepath.Join(e.cfg.Projects.Directory, "registry.yaml")
 			profileDir := filepath.Join(e.cfg.Projects.Directory, "default")
 			for path, body := range map[string]string{
 				filepath.Join(profileDir, "system.yaml"): "name: default\n",
@@ -108,21 +110,5 @@ func TestReviewMR_LogRedactsCredentials(t *testing.T) {
 				t.Errorf("log has no redaction marker:\n%s", logged)
 			}
 		})
-	}
-}
-
-// TestCredentialSecrets lists the config fields that hold credentials.
-func TestCredentialSecrets(t *testing.T) {
-	cfg := config.Config{GitLabToken: redactGitLabToken, AIProviderKey: redactAIKey}
-	cfg.RAGEmbedding.Key = redactEmbedKey
-	got := CredentialSecrets(cfg)
-	for _, want := range []string{redactGitLabToken, redactAIKey, redactEmbedKey} {
-		found := false
-		for _, s := range got {
-			found = found || s == want
-		}
-		if !found {
-			t.Errorf("CredentialSecrets misses %q (got %v)", want, got)
-		}
 	}
 }

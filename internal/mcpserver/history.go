@@ -37,8 +37,8 @@ func (s *Server) reviewHistory(ctx context.Context, in reviewHistoryInput) (*mcp
 func newHistoryEntry(n gitlab.Note) historyEntry {
 	e := historyEntry{
 		NoteID:         n.ID,
-		CreatedAt:      stripControl(n.CreatedAt),
-		UpdatedAt:      stripControl(n.UpdatedAt),
+		CreatedAt:      stripLineControl(n.CreatedAt),
+		UpdatedAt:      stripLineControl(n.UpdatedAt),
 		State:          noteState(n.Body),
 		FindingsStatus: statusNoStructuredData,
 	}
@@ -61,9 +61,9 @@ func noteState(body string) *historyState {
 		return nil
 	}
 	return &historyState{
-		SHA:   stripControl(st.SHA),
-		Base:  stripControl(st.Base),
-		Mode:  stripControl(string(st.Mode)),
+		SHA:   stripLineControl(st.SHA),
+		Base:  stripLineControl(st.Base),
+		Mode:  stripLineControl(string(st.Mode)),
 		Round: st.Round,
 	}
 }

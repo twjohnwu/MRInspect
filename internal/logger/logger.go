@@ -81,15 +81,18 @@ func NewWithWriter(level slog.Level, metricsFile string, w io.Writer) *Logger {
 }
 
 // NewRedactingWithWriter is NewWithWriter with secret redaction: every
-// occurrence of each secret is replaced by "[redacted]" in the message and in
-// every attribute value before the record is written. Secrets shorter than
+// occurrence of each secret is replaced by "[redacted]" in the rendered bytes of
+// each record (see redactor for the forms covered and what is out of scope)
+// before it is written. Secrets shorter than
 // minSecretLen bytes are ignored; with none left the output is identical to
 // NewWithWriter's. The metrics (MetricsSnapshot, SaveMetrics) are not redacted.
 func NewRedactingWithWriter(level slog.Level, metricsFile string, w io.Writer, secrets []string) *Logger {
-	var handler slog.Handler = slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level})
+	opts := &slog.HandlerOptions{Level: level}
 	if r := newRedactor(secrets); r != nil {
-		handler = redactingHandler{inner: handler, r: r}
+		w = redactingWriter{w: w, r: r}
+		opts.ReplaceAttr = r.replaceAttr
 	}
+	handler := slog.NewJSONHandler(w, opts)
 	return &Logger{
 		slog:        slog.New(handler),
 		metricsFile: metricsFile,

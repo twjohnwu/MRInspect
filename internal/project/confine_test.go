@@ -111,3 +111,44 @@ func TestLoadProfileSymlinkedMarkdown(t *testing.T) {
 		t.Errorf("escaping symlink was loaded")
 	}
 }
+
+func TestLoadProfileSymlinkedDirectories(t *testing.T) {
+	for name, link := range map[string]func(f confineFixture) string{
+		"shared dir":       func(f confineFixture) string { return filepath.Join(f.root, "_shared") },
+		"service-type dir": func(f confineFixture) string { return filepath.Join(f.root, "_shared", "backend") },
+		"system dir":       func(f confineFixture) string { return filepath.Join(f.root, "sys") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newConfineFixture(t, "defaultSystem: sys\n")
+			path := link(f)
+			if err := os.RemoveAll(path); err != nil {
+				t.Fatalf("remove %s: %v", path, err)
+			}
+			symlinkOrSkip(t, f.outside, path)
+			// system.yaml lives in sys; keep it loadable so docs are reached.
+			if path != filepath.Join(f.root, "sys") {
+				writeConfineFile(t, filepath.Join(f.root, "sys", "system.yaml"), "name: Inside\n")
+			} else {
+				writeConfineFile(t, filepath.Join(f.outside, "system.yaml"), "name: Outside\n")
+			}
+			p, err := f.loader.LoadProfile("svc", "backend")
+			if err != nil {
+				t.Logf("LoadProfile: %v", err)
+			}
+			assertNoSentinel(t, p)
+		})
+	}
+}
+
+func TestLoadProfileRejectsSymlinkedRegistry(t *testing.T) {
+	f := newConfineFixture(t, "")
+	writeConfineFile(t, filepath.Join(f.outside, "registry.yaml"), "defaultSystem: sys\n")
+	registry := filepath.Join(f.root, "registry.yaml")
+	if err := os.Remove(registry); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	symlinkOrSkip(t, filepath.Join(f.outside, "registry.yaml"), registry)
+	if p, err := f.loader.LoadProfile("svc", "backend"); err == nil {
+		t.Errorf("LoadProfile read a registry symlinked outside the root (system %q)", p.SystemDirectory)
+	}
+}

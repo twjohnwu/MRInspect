@@ -18,7 +18,6 @@ import (
 	"mrinspect/internal/evalrun"
 	"mrinspect/internal/gitlab"
 	"mrinspect/internal/interfaces"
-	"mrinspect/internal/logger"
 	"mrinspect/internal/project"
 	"mrinspect/internal/prompt"
 	"mrinspect/internal/ragcmd"
@@ -130,7 +129,7 @@ func main() {
 			slog.Error("evaluation configuration error", "error", err)
 			os.Exit(1)
 		}
-		log := logger.New(logLevel(cfg), cfg.MetricsFile)
+		log := newCILogger(cfg, os.Stdout)
 		v := validator.New(cfg)
 		registerRAGSources(cfg, v.GetProjectID(), v.GetTargetBranch())
 		runOpts := []evalrun.RunOption{}
@@ -150,7 +149,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	log := logger.New(logLevel(cfg), cfg.MetricsFile)
+	log := newCILogger(cfg, os.Stdout)
 
 	aiProvider, err := ai.NewProvider(cfg, log)
 	if err != nil {

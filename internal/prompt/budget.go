@@ -3,6 +3,7 @@ package prompt
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -11,6 +12,10 @@ import (
 
 	"mrinspect/internal/rag/chunk"
 )
+
+// ErrNormativeEvicted reports that the strict eviction policy rejected a
+// composition because a full-mode (normative) section was evicted.
+var ErrNormativeEvicted = errors.New("normative section evicted")
 
 // SectionMode identifies how a resource section is injected.
 type SectionMode string
@@ -148,7 +153,7 @@ func ComposeWithBudget(input BudgetComposeInput) (ComposeResult, error) {
 		}
 	}
 	if result.NormativeEvicted && input.NormativeEvictionPolicy == "fail" {
-		return result, fmt.Errorf("prompt composition rejected: normative section evicted")
+		return result, fmt.Errorf("prompt composition rejected: %w", ErrNormativeEvicted)
 	}
 
 	nonce, err := compositionNonce(input.Sections, kept)

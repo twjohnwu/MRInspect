@@ -145,3 +145,28 @@ func TestLoadAcceptsAbsoluteTemplateInsideRoot(t *testing.T) {
 		t.Fatalf("Load rejected an absolute template inside the root: %v", err)
 	}
 }
+
+func TestLoadRejectsSymlinkedLaneFiles(t *testing.T) {
+	for name, system := range map[string]string{"canonical": "", "overlay": "sys"} {
+		t.Run(name, func(t *testing.T) {
+			repoRoot := t.TempDir()
+			outside := filepath.Join(t.TempDir(), "lanes.yaml")
+			writeLaneYAML(t, outside, laneYAMLWithTemplate("t.md"))
+			link := canonicalLanePath(repoRoot)
+			if system != "" {
+				writeLaneYAML(t, canonicalLanePath(repoRoot), laneYAMLWithTemplate("t.md"))
+				link = systemLanePath(repoRoot, system)
+				if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			symlinkOrSkip(t, outside, link)
+			registry, err := Load(repoRoot, system)
+			if err == nil {
+				t.Errorf("Load read a lanes.yaml symlinked outside the root: %+v", registry.Lanes)
+			}
+		})
+	}
+}

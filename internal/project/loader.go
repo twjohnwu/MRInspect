@@ -69,7 +69,11 @@ func (l *Loader) LoadProfile(serviceName, serviceType string) (LoadedProject, er
 }
 
 func (l *Loader) loadRegistry() (ServiceRegistry, error) {
-	data, err := os.ReadFile(l.registryFile)
+	path, err := pathconfine.Resolve(l.projectsDir, l.registryFile)
+	if err != nil {
+		return ServiceRegistry{}, err
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return ServiceRegistry{}, err
 	}
@@ -113,19 +117,21 @@ func (l *Loader) resolveServiceType(serviceName string, sys SystemProject, envTy
 }
 
 func (l *Loader) loadDocs(systemName, serviceType string) (shared, system []DocFile) {
-	shared = append(shared, l.loadMDFiles(l.sharedDir, l.sharedDir)...)
+	shared = append(shared, l.loadMDFiles(l.sharedDir)...)
 	if filepath.IsLocal(serviceType) {
-		shared = append(shared, l.loadMDFiles(l.sharedDir, filepath.Join(l.sharedDir, serviceType))...)
+		shared = append(shared, l.loadMDFiles(filepath.Join(l.sharedDir, serviceType))...)
 	} else {
 		slog.Warn("skipped shared docs: service type is not a relative path", "serviceType", serviceType)
 	}
-	system = l.loadMDFiles(l.projectsDir, filepath.Join(l.projectsDir, systemName))
+	system = l.loadMDFiles(filepath.Join(l.projectsDir, systemName))
 	return shared, system
 }
 
-// loadMDFiles reads the .md files directly inside dirPath. A file that does
-// not resolve inside root (a symlink pointing elsewhere) is skipped unread.
-func (l *Loader) loadMDFiles(root, dirPath string) []DocFile {
+// loadMDFiles reads the .md files directly inside dirPath. Every read is
+// confined to the projects directory, never to dirPath itself (a symlinked
+// shared, service-type or system directory must not become its own root); a
+// file that does not resolve inside it is skipped unread.
+func (l *Loader) loadMDFiles(dirPath string) []DocFile {
 	entries, err := os.ReadDir(dirPath)
 	if err != nil {
 		return nil
@@ -140,9 +146,9 @@ func (l *Loader) loadMDFiles(root, dirPath string) []DocFile {
 
 	var docs []DocFile
 	for _, name := range files {
-		path, err := pathconfine.Resolve(root, filepath.Join(dirPath, name))
+		path, err := pathconfine.Resolve(l.projectsDir, filepath.Join(dirPath, name))
 		if err != nil {
-			slog.Warn("skipped project doc outside configured directory", "directory", root, "file", name)
+			slog.Warn("skipped project doc outside configured directory", "directory", l.projectsDir, "file", name)
 			continue
 		}
 		data, err := os.ReadFile(path)

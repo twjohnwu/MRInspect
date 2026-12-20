@@ -580,8 +580,8 @@ func TestNoteReads_PassTheNoteByteLimit(t *testing.T) {
 }
 
 // TestListFindings_NoteSourceStripsControlCharacters checks that control
-// characters in a note's findings are removed from the output, while \n and \t
-// stay.
+// characters in a note's findings are removed from the output, \n and \t
+// included (only review_text keeps them).
 func TestListFindings_NoteSourceStripsControlCharacters(t *testing.T) {
 	f := mergedFinding("a\x1b[31mred\x00title", "high", "a.go", 3)
 	f.Rationale = "line1\nline2\tcol\r\x1b[0m end\x00"
@@ -597,7 +597,7 @@ func TestListFindings_NoteSourceStripsControlCharacters(t *testing.T) {
 	if got, want := item["title"], "a[31mredtitle"; got != want {
 		t.Errorf("title = %q, want %q", got, want)
 	}
-	if got, want := item["rationale"], "line1\nline2\tcol[0m end"; got != want {
+	if got, want := item["rationale"], "line1line2col[0m end"; got != want {
 		t.Errorf("rationale = %q, want %q", got, want)
 	}
 }

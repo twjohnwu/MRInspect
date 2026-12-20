@@ -11,6 +11,7 @@ import (
 
 	"mrinspect/internal/ai"
 	"mrinspect/internal/enrich"
+	"mrinspect/internal/prompt"
 	"mrinspect/internal/rag"
 )
 
@@ -97,6 +98,9 @@ type LaneFailure struct {
 	LaneID string
 	Kind   FailureKind
 	Reason string
+	// NormativeEvicted marks a compose failure caused by the strict normative
+	// eviction policy; the reviewer fails the whole review on it.
+	NormativeEvicted bool
 }
 
 type LaneResult struct {
@@ -210,12 +214,14 @@ func executeLaneWithOptions(ctx context.Context, input ComposeInput, provider ai
 			log.Warnf("lane %s: compose failed: %v", input.Lane.ID, err)
 		}
 		reason := "compose lane prompt failed"
-		// The reviewer detects a strict normative eviction from this fixed phrase
-		// (reviewer/multilane.go), so it stays in the reason; it carries no error text.
-		if strings.Contains(err.Error(), normativeEvictedPhrase) {
-			reason += ": " + normativeEvictedPhrase
+		evicted := errors.Is(err, prompt.ErrNormativeEvicted)
+		if evicted {
+			// Fixed text; the flag, not the phrase, is what the reviewer acts on.
+			reason += ": " + prompt.ErrNormativeEvicted.Error()
 		}
-		return failedLane(input.Lane.ID, FailureKindCompose, reason)
+		result := failedLane(input.Lane.ID, FailureKindCompose, reason)
+		result.Failure.NormativeEvicted = evicted
+		return result
 	}
 
 	var turnProvider ai.TurnProvider
@@ -551,7 +557,3 @@ func buildRetryPrompt(original, previousOutput string, previousErr error) string
 func failedLane(laneID string, kind FailureKind, reason string) LaneResult {
 	return LaneResult{LaneID: laneID, Failure: &LaneFailure{LaneID: laneID, Kind: kind, Reason: reason}}
 }
-
-// normativeEvictedPhrase is the part of the prompt-budget error that the
-// reviewer matches on to fail the whole review under the strict policy.
-const normativeEvictedPhrase = "normative section evicted"

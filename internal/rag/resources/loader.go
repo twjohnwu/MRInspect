@@ -3,6 +3,7 @@ package resources
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +35,16 @@ func Load(repoRoot, system string) (Registry, error) {
 		return Registry{}, fmt.Errorf("Load: resolve repo root: %w", err)
 	}
 
-	canonical, found, err := loadFile(filepath.Join(root, "projects", "resources.yaml"))
+	if system != "" && (system == "." || !filepath.IsLocal(system)) {
+		return Registry{}, fmt.Errorf("Load: system name %q must be a relative path inside the projects directory", system)
+	}
+
+	projectsDir := filepath.Join(root, "projects")
+	if _, err := pathconfine.Resolve(root, projectsDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Registry{}, fmt.Errorf("Load: projects directory: %w", err)
+	}
+
+	canonical, found, err := loadFile(projectsDir, filepath.Join(projectsDir, "resources.yaml"))
 	if err != nil {
 		return Registry{}, fmt.Errorf("Load: canonical resources: %w", err)
 	}
@@ -44,7 +54,7 @@ func Load(repoRoot, system string) (Registry, error) {
 
 	sets := canonical
 	if system != "" {
-		overlay, found, err := loadFile(filepath.Join(root, "projects", system, "resources.yaml"))
+		overlay, found, err := loadFile(projectsDir, filepath.Join(projectsDir, system, "resources.yaml"))
 		if err != nil {
 			return Registry{}, fmt.Errorf("Load: system resources: %w", err)
 		}
@@ -118,9 +128,11 @@ func (r Registry) Resolve(selectors []string, tags []string) (matched []Set, unk
 	return matched, unknown
 }
 
-func loadFile(path string) ([]fileSet, bool, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
+// loadFile reads one resources.yaml, confined to projectsDir so a symlinked file
+// cannot pull in content from outside the projects tree.
+func loadFile(projectsDir, path string) ([]fileSet, bool, error) {
+	data, err := pathconfine.ReadFile(projectsDir, path)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
 	if err != nil {
@@ -204,8 +216,35 @@ func resolvePath(repoRoot, declaredPath string) (string, string) {
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 		return "", "path escapes repository root"
 	}
-	if _, err := pathconfine.Resolve(repoRoot, resolved); errors.Is(err, pathconfine.ErrEscapesRoot) {
-		return "", "path escapes repository root"
+	if _, err := pathconfine.Resolve(repoRoot, resolved); err != nil {
+		switch {
+		case errors.Is(err, pathconfine.ErrEscapesRoot):
+			return "", "path escapes repository root"
+		case errors.Is(err, fs.ErrNotExist) && !hasDanglingSymlink(repoRoot, relative):
+			// A plain missing path stays accepted; it is confined again at read time.
+		default:
+			return "", "path does not resolve inside repository root"
+		}
 	}
 	return resolved, ""
+}
+
+// hasDanglingSymlink reports whether any existing component of relative
+// (under root) is a dangling symlink. It is only consulted for a path that
+// failed to resolve.
+func hasDanglingSymlink(root, relative string) bool {
+	current := root
+	for _, part := range strings.Split(relative, string(filepath.Separator)) {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if err != nil {
+			return false
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			if _, err := filepath.EvalSymlinks(current); err != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
