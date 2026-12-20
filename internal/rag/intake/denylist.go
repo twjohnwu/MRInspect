@@ -41,6 +41,17 @@ var secretDenylist = []string{
 	"*.pem.orig",
 	"*.pem.save",
 	"*.pem.backup",
+	"credentials*",
+	"*service-account*",
+	"*service_account*",
+	"secret*",
+	"*.kdbx",
+	"*.tfstate*",
+	"*htpasswd*",
+	"*.netrc",
+	"_netrc",
+	"token*.json",
+	"*.ovpn",
 }
 
 // IsDenylisted reports whether base (a file's name, with no directory

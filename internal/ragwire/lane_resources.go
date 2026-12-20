@@ -110,6 +110,7 @@ func (l resourceFullLoader) LoadFull(ctx context.Context, setRefs []string) (rag
 	}
 
 	var result rag.FullResult
+	var problems resourceTally
 	for _, setRef := range setRefs {
 		set, ok := setsByName[setRef]
 		if !ok {
@@ -118,11 +119,10 @@ func (l resourceFullLoader) LoadFull(ctx context.Context, setRefs []string) (rag
 		if set.Mode != resources.ModeFull {
 			return rag.FullResult{}, fmt.Errorf("LoadFull: resource set %q uses mode %q", setRef, set.Mode)
 		}
-		files, degraded, err := fullSetFiles(set)
+		files, err := fullSetFiles(set, &problems)
 		if err != nil {
 			return rag.FullResult{}, err
 		}
-		result.Degraded = append(result.Degraded, degraded...)
 		for _, path := range files {
 			if err := ctx.Err(); err != nil {
 				return rag.FullResult{}, err
@@ -130,7 +130,7 @@ func (l resourceFullLoader) LoadFull(ctx context.Context, setRefs []string) (rag
 			content, err := readConfined(set.Root, path)
 			if err != nil {
 				slog.Warn("full resource unreadable", "set", set.Name, "path", path, "error", err.Error())
-				result.Degraded = append(result.Degraded, fmt.Sprintf("full resource %q unavailable: %s", resourceName(set, path), resourceCause(err)))
+				problems.add("resource", "unavailable: "+resourceCause(err))
 				continue
 			}
 			result.Docs = append(result.Docs, rag.FullDoc{
@@ -138,23 +138,23 @@ func (l resourceFullLoader) LoadFull(ctx context.Context, setRefs []string) (rag
 			})
 		}
 	}
+	result.Degraded = problems.entries()
 	return result, nil
 }
 
-func fullSetFiles(set resources.Set) ([]string, []string, error) {
+func fullSetFiles(set resources.Set, problems *resourceTally) ([]string, error) {
 	var directFiles []string
 	var directories []string
-	var degraded []string
 	for _, path := range set.Paths {
 		if _, err := pathconfine.Resolve(set.Root, path); err != nil {
 			slog.Warn("full resource path unavailable", "set", set.Name, "path", path, "error", err.Error())
-			degraded = append(degraded, fmt.Sprintf("full resource path %q unavailable: %s", resourceName(set, path), resourceCause(err)))
+			problems.add("resource path", "unavailable: "+resourceCause(err))
 			continue
 		}
 		info, err := os.Stat(path)
 		if err != nil {
 			slog.Warn("full resource path unavailable", "set", set.Name, "path", path, "error", err.Error())
-			degraded = append(degraded, fmt.Sprintf("full resource path %q unavailable: %s", resourceName(set, path), resourceCause(err)))
+			problems.add("resource path", "unavailable: "+resourceCause(err))
 			continue
 		}
 		if info.Mode().IsRegular() {
@@ -165,19 +165,21 @@ func fullSetFiles(set resources.Set) ([]string, []string, error) {
 			directories = append(directories, path)
 			continue
 		}
-		degraded = append(degraded, fmt.Sprintf("full resource path %q is not a regular file or directory", resourceName(set, path)))
+		slog.Warn("full resource path is not a regular file or directory", "set", set.Name, "path", resourceName(set, path))
+		problems.add("resource path", "is not a regular file or directory")
 	}
 
 	walked, err := intake.Walk(intake.WalkOptions{
 		Paths: directories, Include: set.Include, Exclude: set.Exclude,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("LoadFull: walk resource set %q: %w", set.Name, err)
+		return nil, fmt.Errorf("LoadFull: walk resource set %q: %w", set.Name, err)
 	}
 	for _, skipped := range walked.Skipped {
-		degraded = append(degraded, fmt.Sprintf("full resource %q skipped: %s", resourceName(set, skipped.Path), skipped.Reason))
+		slog.Warn("full resource skipped", "set", set.Name, "path", resourceName(set, skipped.Path), "reason", string(skipped.Reason))
+		problems.add("resource", "skipped: "+string(skipped.Reason))
 	}
-	return append(directFiles, walked.Files...), degraded, nil
+	return append(directFiles, walked.Files...), nil
 }
 
 // readConfined reads path only when it resolves, through symlinks, inside root.

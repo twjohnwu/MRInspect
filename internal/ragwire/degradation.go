@@ -2,9 +2,11 @@ package ragwire
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"mrinspect/internal/pathconfine"
@@ -85,4 +87,47 @@ func resourceCause(err error) string {
 	default:
 		return "not readable"
 	}
+}
+
+// resourceTally counts full-mode resource problems by fixed text. The rendered
+// degradation carries the count and the cause, never a file name: names come
+// from files a checkout can create, so they go to the log only.
+type resourceTally struct {
+	counts map[resourceProblem]int
+}
+
+type resourceProblem struct {
+	noun  string // singular: "resource" or "resource path"
+	cause string
+}
+
+func (t *resourceTally) add(noun, cause string) {
+	if t.counts == nil {
+		t.counts = map[resourceProblem]int{}
+	}
+	t.counts[resourceProblem{noun: noun, cause: cause}]++
+}
+
+// entries renders the tally as "N resource(s) <cause>" lines in a stable order.
+func (t *resourceTally) entries() []string {
+	problems := make([]resourceProblem, 0, len(t.counts))
+	for problem := range t.counts {
+		problems = append(problems, problem)
+	}
+	sort.Slice(problems, func(i, j int) bool {
+		if problems[i].noun != problems[j].noun {
+			return problems[i].noun < problems[j].noun
+		}
+		return problems[i].cause < problems[j].cause
+	})
+	entries := make([]string, 0, len(problems))
+	for _, problem := range problems {
+		count := t.counts[problem]
+		noun := problem.noun
+		if count != 1 {
+			noun += "s"
+		}
+		entries = append(entries, fmt.Sprintf("%d %s %s", count, noun, problem.cause))
+	}
+	return entries
 }

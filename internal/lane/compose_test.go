@@ -343,9 +343,9 @@ func TestCompose_BudgetEviction(t *testing.T) {
 			t.Fatalf("Compose: %v", err)
 		}
 		if !slices.ContainsFunc(result.Degraded, func(entry string) bool {
-			return strings.Contains(entry, "evicted section") && strings.Contains(entry, "oversized-reference")
+			return strings.Contains(entry, "evicted section") && !strings.Contains(entry, "oversized-reference")
 		}) {
-			t.Errorf("Degraded = %v, want named oversized-reference eviction", result.Degraded)
+			t.Errorf("Degraded = %v, want a fixed-text eviction entry without the section name", result.Degraded)
 		}
 		if strings.Contains(result.Prompt, largeChunk) {
 			t.Error("prompt contains retrieval chunk that should have been wholly evicted")
@@ -421,7 +421,7 @@ func TestCompose_BudgetEviction(t *testing.T) {
 	})
 }
 
-func TestCompose_UnknownSelectorIsNamedDegradation(t *testing.T) {
+func TestCompose_UnknownSelectorIsFixedTextDegradation(t *testing.T) {
 	registry := loadComposeResourceRegistry(t, `  - name: existing-guides
     tags: [known]
     mode: retrieval
@@ -446,11 +446,9 @@ func TestCompose_UnknownSelectorIsNamedDegradation(t *testing.T) {
 	if len(result.Degraded) != 2 {
 		t.Errorf("Degraded = %v, want exactly one entry per unknown selector", result.Degraded)
 	}
-	for _, selector := range []string{"missing-set", "missing-tag"} {
-		if !slices.ContainsFunc(result.Degraded, func(entry string) bool {
-			return strings.Contains(entry, "unknown resource selector") && strings.Contains(entry, selector)
-		}) {
-			t.Errorf("Degraded = %v, want unknown resource selector naming %q", result.Degraded, selector)
+	for _, entry := range result.Degraded {
+		if entry != UnknownSelectorDegraded {
+			t.Errorf("Degraded entry = %q, want the fixed text %q without the selector", entry, UnknownSelectorDegraded)
 		}
 	}
 }
@@ -599,9 +597,9 @@ func TestCompose_BudgetCountsFullPromptOverhead(t *testing.T) {
 		t.Fatalf("Compose budgeted prompt: %v", err)
 	}
 	if !slices.ContainsFunc(result.Degraded, func(entry string) bool {
-		return strings.Contains(entry, "evicted section") && strings.Contains(entry, retrieved.ID)
+		return strings.Contains(entry, "evicted section") && !strings.Contains(entry, retrieved.ID)
 	}) {
-		t.Errorf("Degraded = %v, want named %q eviction", result.Degraded, retrieved.ID)
+		t.Errorf("Degraded = %v, want a fixed-text eviction entry without %q", result.Degraded, retrieved.ID)
 	}
 	if strings.Contains(result.Prompt, chunkText) {
 		t.Error("prompt contains retrieval chunk after full-prompt overhead forced its eviction")

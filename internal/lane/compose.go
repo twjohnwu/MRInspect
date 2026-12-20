@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,11 @@ var (
 	errRetrieverRequired  = errors.New("Compose: retrieval resource sets require a Retriever")
 	errFullLoaderRequired = errors.New("Compose: full resource sets require a FullLoader")
 )
+
+// UnknownSelectorDegraded is the rendered degradation for a resource selector
+// that matched nothing. It is fixed text: the selector is chosen by the
+// checkout and goes to the log only.
+const UnknownSelectorDegraded = "unknown resource selector"
 
 // ComposeInput contains the lane-specific and shared inputs needed to build one prompt.
 type ComposeInput struct {
@@ -72,7 +78,10 @@ func Compose(ctx context.Context, input ComposeInput) (ComposeResult, error) {
 	chunks = chunksWithSourceHeaders(chunks)
 	selectorDegraded := make([]string, 0, len(unknown)+len(degraded))
 	for _, selector := range unknown {
-		selectorDegraded = append(selectorDegraded, fmt.Sprintf("unknown resource selector: %s", selector))
+		// The selector is written in lanes.yaml, which a checkout controls: the log
+		// gets it, the rendered degradation does not.
+		slog.Warn("lane names an unknown resource selector", "lane", input.Lane.ID, "selector", selector)
+		selectorDegraded = append(selectorDegraded, UnknownSelectorDegraded)
 	}
 	degraded = append(selectorDegraded, degraded...)
 

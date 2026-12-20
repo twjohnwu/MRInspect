@@ -193,3 +193,47 @@ func TestRedaction_RemovesGoQuotedForms(t *testing.T) {
 		})
 	}
 }
+
+// A JSON string logged inside a JSON string is escaped twice: the inner
+// encoding writes \u0001, \u003c, \u0026 and \u003e, and the log handler then
+// doubles each backslash.
+func TestRedaction_RemovesDoublyJSONEscapedForms(t *testing.T) {
+	const quirky = "fake<tag>&\x01\"quote\\back-value"
+	for _, tc := range []struct {
+		name       string
+		escapeHTML bool
+	}{
+		{"inner with HTML escaping", true},
+		{"inner without HTML escaping", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var inner bytes.Buffer
+			enc := json.NewEncoder(&inner)
+			enc.SetEscapeHTML(tc.escapeHTML)
+			if err := enc.Encode(map[string]string{"token": quirky}); err != nil {
+				t.Fatal(err)
+			}
+			payload := strings.TrimSpace(inner.String())
+			out := logLines(t, []string{quirky}, func(l *Logger) { l.Warn("m", "body", payload) })
+
+			// The doubly escaped form is what a second Marshal of the payload produces.
+			doubled, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			singleEscaped, _ := json.Marshal(quirky)
+			if strings.Contains(out, string(singleEscaped[1:len(singleEscaped)-1])) {
+				t.Errorf("secret leaked in single-escaped form: %s", out)
+			}
+			if !strings.Contains(string(doubled), `\\u0001`) && tc.escapeHTML {
+				t.Fatalf("fixture does not carry the double escape: %s", doubled)
+			}
+			if strings.Contains(out, `\\u0001`) {
+				t.Errorf("secret leaked in doubly escaped form: %s", out)
+			}
+			if !strings.Contains(out, redactedMarker) {
+				t.Errorf("want redaction marker in %s", out)
+			}
+		})
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"strconv"
@@ -138,7 +139,10 @@ func ComposeWithBudget(input BudgetComposeInput) (ComposeResult, error) {
 				DeclarationOrder: section.DeclarationOrder,
 				TokenEst:         section.TokenEst,
 			})
-			result.Degraded = append(result.Degraded, fmt.Sprintf("evicted section %q", section.Name))
+			// The name is a resource path or chunk ID a checkout chooses: the log gets
+			// it, the rendered degradation carries the mode only.
+			slog.Warn("prompt section evicted", "section", section.Name, "mode", string(section.Mode))
+			result.Degraded = append(result.Degraded, fmt.Sprintf("evicted section (%s)", section.Mode))
 			cost -= section.TokenEst + sectionFramingTokenEst(input.Framing, section.Name)
 		}
 	}

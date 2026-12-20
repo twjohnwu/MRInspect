@@ -25,7 +25,8 @@ const minSecretLen = 6
 // rendered it, so the type of an attribute value (string, error, struct,
 // pointer, map) does not matter. Each secret is replaced in its raw form and in
 // its JSON-escaped forms (quotes, backslashes, control characters, and the
-// \u0026 \u003c \u003e escapes of &, < and >). It also covers the
+// \u0026 \u003c \u003e escapes of &, < and >), and in the form a JSON string logged inside a
+// JSON string takes (escaped twice). It also covers the
 // strconv.Quote form that %q prints, plain and JSON-escaped again. One value type is rendered
 // differently before it reaches the bytes: a []byte becomes base64, so
 // replaceAttr turns a []byte holding a secret into text first.
@@ -76,6 +77,13 @@ func secretForms(secrets []string) []string {
 		add(s)
 		add(jsonEscaped(s, true))
 		add(jsonEscaped(s, false))
+		// A JSON string logged inside a JSON string is escaped twice, and either
+		// encoder may or may not escape &, < and >.
+		for _, inner := range []bool{true, false} {
+			once := jsonEscaped(s, inner)
+			add(jsonEscaped(once, true))
+			add(jsonEscaped(once, false))
+		}
 		// %q and url.Error print a secret as strconv.Quote does; the JSON handler
 		// then escapes that text a second time.
 		quoted := strconv.Quote(s)

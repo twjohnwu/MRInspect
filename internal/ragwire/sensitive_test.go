@@ -2,6 +2,7 @@ package ragwire
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,7 +63,8 @@ func TestFullLoaderSkipsSensitiveFiles(t *testing.T) {
 			t.Errorf("degraded text leaks content: %q", d)
 		}
 	}
-	if len(result.Degraded) != len(sensitive) {
-		t.Errorf("want %d degraded entries, got %v", len(sensitive), result.Degraded)
+	want := fmt.Sprintf("%d resource paths unavailable: hidden or secret file", len(sensitive))
+	if len(result.Degraded) != 1 || result.Degraded[0] != want {
+		t.Errorf("want one counted entry %q, got %v", want, result.Degraded)
 	}
 }

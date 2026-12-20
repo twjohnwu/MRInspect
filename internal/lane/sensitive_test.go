@@ -56,3 +56,29 @@ func TestComposeRefusesSensitiveAndNonProjectTemplates(t *testing.T) {
 		}
 	})
 }
+
+func TestComposeRefusesSecretNamedTemplates(t *testing.T) {
+	root := t.TempDir()
+	names := []string{"credentials.json", "service-account.json", "secrets.yaml", "token.json", "vault.kdbx"}
+	for _, name := range names {
+		path := filepath.Join(root, "projects", "_lanes", name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(sensitiveSentinel), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			input := composeTestInput(t, Lane{ID: "a"}, nil, loadComposeResourceRegistry(t, ""), "DIFF")
+			input.Lane.root = root
+			input.Lane.Template = "./projects/_lanes/" + name
+			input.Composer = prompt.NewComposer()
+			result, err := Compose(context.Background(), input)
+			if err == nil || strings.Contains(result.Prompt, sensitiveSentinel) {
+				t.Errorf("template %q was read: err=%v", name, err)
+			}
+		})
+	}
+}

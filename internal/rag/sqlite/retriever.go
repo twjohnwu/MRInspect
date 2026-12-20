@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"sort"
@@ -110,7 +111,10 @@ func (r *Retriever) Retrieve(ctx context.Context, q rag.Query) (rag.Result, erro
 
 	mode, known := r.modes[q.SetRef]
 	if !known {
-		return degraded("unknown resource set %q", q.SetRef), nil
+		// The name comes from a file a checkout can write: the log gets it, the
+		// rendered degradation does not.
+		slog.Warn("retrieval for an unknown resource set", "set", q.SetRef)
+		return degraded("unknown resource set"), nil
 	}
 	if mode == resources.ModeFull {
 		return rag.Result{}, fmt.Errorf("Retrieve: resource set %q uses mode full", q.SetRef)
@@ -154,7 +158,8 @@ func (r *Retriever) validateStore(ctx context.Context, setRef string) (rag.Resul
 		return degraded("store unavailable: %v", err), false
 	}
 	if !exists {
-		return degraded("resource set %q is not indexed in store", setRef), false
+		slog.Warn("resource set is not indexed in store", "set", setRef)
+		return degraded("resource set is not indexed in store"), false
 	}
 	return rag.Result{}, true
 }

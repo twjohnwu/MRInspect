@@ -2,6 +2,7 @@ package reviewer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"mrinspect/internal/gitlab"
@@ -12,6 +13,13 @@ import (
 
 func (r *MRInspectReviewer) generateMultiReview(ctx context.Context, codeDiff string, changes []gitlab.Change, mr gitlab.MergeRequest) (string, footerAggregation, *lane.FanoutResult, FindingsResult, error) {
 	loadedProject, err := r.loadServiceProject()
+	if errors.Is(err, errProjectsUnavailable) {
+		// Single mode already runs without a projects directory, so multi mode
+		// degrades to it. The reason is fixed text; nothing names the directory.
+		r.log.Warn("projects directory not available; lanes configuration could not be loaded", "error", err.Error())
+		content, footer, findings, err := r.generateSingleDegradation(ctx, codeDiff, mr, "lanes configuration could not be loaded")
+		return content, footer, nil, findings, err
+	}
 	if err != nil {
 		return "", footerAggregation{}, nil, FindingsResult{}, fmt.Errorf("multi-lane project load failed: %w", err)
 	}
@@ -135,10 +143,10 @@ func (r *MRInspectReviewer) multiRenderInputWithDegradations(declarations []lane
 		for _, set := range sets {
 			setNames = append(setNames, set.Name)
 		}
-		for _, selector := range unknown {
+		for range unknown {
 			selectorDegraded = append(selectorDegraded, namedLaneDegradation{
 				laneID:  declaration.ID,
-				message: fmt.Sprintf("unknown resource selector: %s", selector),
+				message: lane.UnknownSelectorDegraded,
 			})
 		}
 		renderLanes = append(renderLanes, lane.RenderLane{Declaration: declaration, ResolvedResourceSets: setNames})

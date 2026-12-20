@@ -212,8 +212,8 @@ func TestRetrieve_AllUnknownSelectorsReturnEmpty(t *testing.T) {
 	b := retrievalSet(t, "indexed-b", map[string]string{"b.md": "# B\n\nneedle from b\n"})
 	r, _ := indexedRetriever(t, a, b)
 	got, err := r.Retrieve(context.Background(), rag.Query{Terms: []string{"needle"}, SetRef: "unknown-set", TopK: 5})
-	if err != nil || len(got.Chunks) != 0 || !contains(got.Degraded, "unknown-set") {
-		t.Errorf("Retrieve = (%+v, %v), want zero chunks, nil error, and named unknown SetRef degradation", got, err)
+	if err != nil || len(got.Chunks) != 0 || !contains(got.Degraded, "unknown resource set") || contains(got.Degraded, "unknown-set") {
+		t.Errorf("Retrieve = (%+v, %v), want zero chunks, nil error, and an unknown-set degradation that does not repeat the name", got, err)
 	}
 }
 

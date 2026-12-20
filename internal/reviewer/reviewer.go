@@ -763,9 +763,13 @@ func (r *MRInspectReviewer) postErrorComment(ctx context.Context, err error, sta
 	}
 }
 
+// errProjectsUnavailable reports a projects directory that is missing, escapes
+// its root or cannot be read.
+var errProjectsUnavailable = errors.New("projects directory not available")
+
 func (r *MRInspectReviewer) loadServiceProject() (project.LoadedProject, error) {
 	if !r.projects.IsAvailable() {
-		return project.LoadedProject{}, fmt.Errorf("projects directory not available")
+		return project.LoadedProject{}, errProjectsUnavailable
 	}
 	return r.projects.LoadProfile(r.cfg.Service.Name, r.cfg.Service.Type)
 }
