@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -35,6 +36,9 @@ type Server struct {
 	srv   *mcp.Server
 	log   *logger.Logger
 	store *reviewStore
+
+	permit chan struct{} // capacity 1: held by the one review_mr running
+	queued atomic.Int32  // review_mr calls waiting for permit
 }
 
 // New builds the server and registers the three tools.
@@ -44,10 +48,11 @@ func New(deps Deps) (*Server, error) {
 		w = deps.LogWriter
 	}
 	s := &Server{
-		deps:  deps,
-		srv:   mcp.NewServer(&mcp.Implementation{Name: "mrinspect", Version: "0.0.0"}, nil),
-		log:   logger.NewWithWriter(slog.LevelInfo, "", w),
-		store: newReviewStore(),
+		deps:   deps,
+		srv:    mcp.NewServer(&mcp.Implementation{Name: "mrinspect", Version: "0.0.0"}, nil),
+		log:    logger.NewWithWriter(slog.LevelInfo, "", w),
+		store:  newReviewStore(),
+		permit: make(chan struct{}, 1),
 	}
 	registerTool(s, &mcp.Tool{
 		Name: "review_mr",

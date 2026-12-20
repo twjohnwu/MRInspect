@@ -32,6 +32,11 @@ func (s *Server) reviewMR(ctx context.Context, in reviewMRInput) (*mcp.CallToolR
 	if msg != "" {
 		return failure[reviewMROutput](codeInvalidArgument, msg)
 	}
+	release, code, msg := s.acquirePermit(ctx)
+	if release == nil {
+		return failure[reviewMROutput](code, msg)
+	}
+	defer release()
 	r, err := newCallReviewer(s.deps, in.ProjectID, strconv.Itoa(in.MRIID), mode)
 	if err != nil {
 		s.log.Error("review_mr failed", "code", codeInternalError, "stage", "setup", "error", err.Error())
@@ -110,7 +115,24 @@ func findingsSummary(res reviewer.FindingsResult) reviewFindings {
 	return reviewFindings{Available: true, Partial: &partial, Count: &count, Items: items}
 }
 
+// acquirePermit waits for the one-review-at-a-time permit (REQ-03). On success
+// it returns the release func; the caller defers it so the permit is handed
+// back only after the review function has returned. When ctx ends first it
+// returns a nil release with the cancelled/timeout code and writes an Info log.
+func (s *Server) acquirePermit(ctx context.Context) (release func(), code, msg string) {
+	s.queued.Add(1)
+	defer s.queued.Add(-1)
+	select {
+	case s.permit <- struct{}{}:
+		return func() { <-s.permit }, "", ""
+	case <-ctx.Done():
+		code, msg, _ := contextFailure(ctx, ctx)
+		s.log.Info("review_mr cancelled while waiting", "code", code)
+		return nil, code, msg
+	}
+}
+
 // waiting is the number of review_mr calls queued for the review permit.
 func (s *Server) waiting() int {
-	return 0
+	return int(s.queued.Load())
 }
