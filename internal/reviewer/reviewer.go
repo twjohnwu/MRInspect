@@ -26,7 +26,9 @@ import (
 var ErrGenerateFailed = errors.New("reviewer: all generation attempts failed")
 
 // generateFailedError is the "all attempts failed" error. Its text is just the
-// message; it unwraps to both ErrGenerateFailed and the last attempt's error.
+// message. It matches ErrGenerateFailed through Is and unwraps to the last
+// attempt's error, so callers that walk the chain with errors.Unwrap still
+// reach the underlying cause.
 type generateFailedError struct {
 	msg   string
 	cause error
@@ -34,7 +36,9 @@ type generateFailedError struct {
 
 func (e generateFailedError) Error() string { return e.msg }
 
-func (e generateFailedError) Unwrap() []error { return []error{ErrGenerateFailed, e.cause} }
+func (e generateFailedError) Unwrap() error { return e.cause }
+
+func (e generateFailedError) Is(target error) bool { return target == ErrGenerateFailed }
 
 // ReviewNoteMarker identifies review notes owned by MRInspect.
 const ReviewNoteMarker = "<!-- mrinspect:review -->"
