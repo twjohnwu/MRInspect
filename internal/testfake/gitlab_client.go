@@ -150,6 +150,9 @@ type FakeGitLabClient struct {
 	DefaultCompareResponse      CompareResponse
 
 	mu                sync.Mutex
+	currentUser       gitlab.Author
+	currentUserErr    error
+	boundedErr        error
 	healthCheckIndex  int
 	mergeRequestIndex int
 	mrChangesIndex    int
@@ -174,7 +177,35 @@ func (f *FakeGitLabClient) CurrentUser(ctx context.Context) (gitlab.Author, erro
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.currentUserCalls = append(f.currentUserCalls, CurrentUserCall{Context: ctx})
-	return gitlab.Author{}, nil
+	return f.currentUser, f.currentUserErr
+}
+
+// SetCurrentUser configures the author and error CurrentUser returns.
+func (f *FakeGitLabClient) SetCurrentUser(author gitlab.Author, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.currentUser = author
+	f.currentUserErr = err
+}
+
+// SetListNotesBoundedError makes ListNotesBounded fail with err (for example
+// gitlab.ErrNotesTooLarge); nil restores the shared ListNotes responses.
+func (f *FakeGitLabClient) SetListNotesBoundedError(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.boundedErr = err
+}
+
+// ListNotesBounded returns the configured bounded error, otherwise it behaves
+// like ListNotes and shares its response queue.
+func (f *FakeGitLabClient) ListNotesBounded(ctx context.Context, projectID, mrIID string, _ int64) ([]gitlab.Note, error) {
+	f.mu.Lock()
+	err := f.boundedErr
+	f.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return f.ListNotes(ctx, projectID, mrIID)
 }
 
 // HealthCheck records its context and returns the next programmed response.

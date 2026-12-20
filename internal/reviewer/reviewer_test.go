@@ -575,6 +575,9 @@ func (g *fakeGitLab) ListNotes(context.Context, string, string) ([]gitlab.Note, 
 	g.listCalls++
 	return append([]gitlab.Note(nil), g.listedNotes...), g.listErr
 }
+func (g *fakeGitLab) ListNotesBounded(ctx context.Context, projectID, mrIID string, _ int64) ([]gitlab.Note, error) {
+	return g.ListNotes(ctx, projectID, mrIID)
+}
 func (g *fakeGitLab) PostNote(_ context.Context, _, _, body string) (gitlab.Note, error) {
 	g.postCalls++
 	g.notes = append(g.notes, body)

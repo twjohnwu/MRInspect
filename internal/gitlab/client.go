@@ -127,9 +127,16 @@ func (c *Client) PostNote(ctx context.Context, projectID, mrIID, body string) (N
 }
 
 func (c *Client) ListNotes(ctx context.Context, projectID, mrIID string) ([]Note, error) {
+	return c.listNotes(ctx, projectID, mrIID, 0)
+}
+
+// listNotes paginates the notes endpoint. A maxBytes above zero caps the
+// cumulative response bytes read; zero means unbounded.
+func (c *Client) listNotes(ctx context.Context, projectID, mrIID string, maxBytes int64) ([]Note, error) {
 	path := fmt.Sprintf("/projects/%s/merge_requests/%s/notes", projectID, mrIID)
 	var notes []Note
 	nextPage := ""
+	var readBytes int64
 
 	for pageCount := 1; ; pageCount++ {
 		requestPath := path + "?per_page=100"
@@ -148,18 +155,28 @@ func (c *Client) ListNotes(ctx context.Context, projectID, mrIID string) ([]Note
 		if err != nil {
 			return nil, fmt.Errorf("ListNotes: %w", err)
 		}
-		data, readErr := io.ReadAll(resp.Body)
+		var body io.Reader = resp.Body
+		if maxBytes > 0 {
+			// Read one byte past the remaining budget so overflow is detectable
+			// without buffering the rest of the response.
+			body = io.LimitReader(resp.Body, maxBytes-readBytes+1)
+		}
+		data, readErr := io.ReadAll(body)
 		_ = resp.Body.Close()
 		if readErr != nil {
-			return nil, fmt.Errorf("ListNotes: %w", readErr)
+			return nil, fmt.Errorf("ListNotes: %w", RequestError{Err: readErr})
+		}
+		readBytes += int64(len(data))
+		if maxBytes > 0 && readBytes > maxBytes {
+			return nil, fmt.Errorf("ListNotes: %w", ErrNotesTooLarge)
 		}
 		if resp.StatusCode >= 400 {
-			return nil, fmt.Errorf("ListNotes: gitlab API error %d: %s", resp.StatusCode, string(data))
+			return nil, fmt.Errorf("ListNotes: %w", newStatusError(resp.StatusCode, data))
 		}
 
 		var page []Note
 		if err := json.Unmarshal(data, &page); err != nil {
-			return nil, fmt.Errorf("ListNotes: %w", err)
+			return nil, fmt.Errorf("ListNotes: %w", RequestError{Err: err})
 		}
 		notes = append(notes, page...)
 		nextPage = resp.Header.Get("X-Next-Page")
@@ -167,7 +184,9 @@ func (c *Client) ListNotes(ctx context.Context, projectID, mrIID string) ([]Note
 			return notes, nil
 		}
 		if pageCount >= maxNoteListPages {
-			return nil, fmt.Errorf("ListNotes: page cap of %d exceeded for endpoint %s", maxNoteListPages, path)
+			return nil, fmt.Errorf("ListNotes: %w", RequestError{
+				Err: fmt.Errorf("page cap of %d exceeded for endpoint %s", maxNoteListPages, path),
+			})
 		}
 	}
 }
@@ -210,14 +229,7 @@ func (c *Client) getJSON(ctx context.Context, path string, out any) error {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("gitlab API error %d: %s", resp.StatusCode, string(data))
-	}
-	return json.Unmarshal(data, out)
+	return decodeResponse(resp, out)
 }
 
 func (c *Client) postJSON(ctx context.Context, path string, payload, out any) error {
@@ -246,20 +258,15 @@ func (c *Client) writeJSON(ctx context.Context, method, path string, payload, ou
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("gitlab API error %d: %s", resp.StatusCode, string(data))
-	}
-	return json.Unmarshal(data, out)
+	return decodeResponse(resp, out)
 }
 
 func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Response, error) {
 	var (
 		resp *http.Response
 		err  error
+
+		lastStatus int
 	)
 	for attempt := 0; attempt <= c.retry.Attempts; attempt++ {
 		if attempt > 0 {
@@ -270,7 +277,7 @@ func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Resp
 
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, RequestError{Err: ctx.Err()}
 			case <-time.After(delay):
 			}
 
@@ -295,29 +302,55 @@ func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Resp
 		}
 
 		// 5xx — retry
+		lastStatus = resp.StatusCode
 		_ = resp.Body.Close()
 		c.log.LogAPICall("gitlab", req.URL.Path, dur, false,
 			fmt.Errorf("status %d", resp.StatusCode))
 	}
 	if err != nil {
-		return nil, err
+		return nil, RequestError{Err: err}
 	}
-	return nil, fmt.Errorf("gitlab: exceeded retry attempts for %s", req.URL.Path)
+	return nil, StatusError{
+		Status: lastStatus,
+		msg:    fmt.Sprintf("gitlab: exceeded retry attempts for %s", req.URL.Path),
+	}
+}
+
+// decodeResponse reads resp's body and decodes it into out, closing the body.
+func decodeResponse(resp *http.Response, out any) error {
+	defer func() { _ = resp.Body.Close() }()
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return RequestError{Err: err}
+	}
+	if resp.StatusCode >= 400 {
+		return newStatusError(resp.StatusCode, data)
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return RequestError{Err: err}
+	}
+	return nil
 }
 
 // StatusError is returned when GitLab answers with an HTTP status of 400 or above.
 type StatusError struct {
 	Status int
+	msg    string
 }
 
-func (e StatusError) Error() string { return "" }
+func newStatusError(status int, body []byte) StatusError {
+	return StatusError{Status: status, msg: fmt.Sprintf("gitlab API error %d: %s", status, string(body))}
+}
+
+func (e StatusError) Error() string { return e.msg }
 
 // RequestError is returned when no usable HTTP response was obtained.
 type RequestError struct {
 	Err error
 }
 
-func (e RequestError) Error() string { return "" }
+func (e RequestError) Error() string { return e.Err.Error() }
 
 func (e RequestError) Unwrap() error { return e.Err }
 
@@ -327,5 +360,8 @@ var ErrNotesTooLarge = errors.New("gitlab: note responses exceed size limit")
 // ListNotesBounded lists notes like ListNotes but stops once the cumulative
 // response bytes exceed maxBytes.
 func (c *Client) ListNotesBounded(ctx context.Context, projectID, mrIID string, maxBytes int64) ([]Note, error) {
-	return nil, nil
+	if maxBytes <= 0 {
+		return nil, fmt.Errorf("ListNotes: %w", ErrNotesTooLarge)
+	}
+	return c.listNotes(ctx, projectID, mrIID, maxBytes)
 }
