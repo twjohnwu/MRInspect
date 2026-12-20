@@ -1,12 +1,17 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"mrinspect/internal/config"
+	"mrinspect/internal/gitlab"
 	"mrinspect/internal/logger"
 	"mrinspect/internal/mcpserver"
 )
@@ -69,5 +74,33 @@ func TestBuildMCPDeps_InvalidModelLimitsFailOnlyWithStartupProject(t *testing.T)
 
 	if _, err := newMCPDepsForTest(t, cfg, mcpserver.Config{}); err != nil {
 		t.Errorf("invalid model limits without a startup project returned %v, want nil (setting unused)", err)
+	}
+}
+
+// TestBuildMCPDeps_GitLabClientHasResponseLimit streams an MR response past
+// the 32 MiB limit through the client the mcp subcommand builds.
+func TestBuildMCPDeps_GitLabClientHasResponseLimit(t *testing.T) {
+	chunk := []byte(strings.Repeat("x", 1<<20))
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for range 64 { // 64 MiB offered
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	}))
+	defer ts.Close()
+
+	cfg := config.Config{GitLabAPIBase: ts.URL, GitLabToken: "fake-token"}
+	cfg.API.TimeoutMs = 10_000
+	deps, err := newMCPDepsForTest(t, cfg, mcpserver.Config{})
+	if err != nil {
+		t.Fatalf("buildMCPDeps: %v", err)
+	}
+	gc := deps.GitLabFor(cfg, logger.NewWithWriter(slog.LevelError, "", io.Discard))
+
+	_, err = gc.GetMergeRequest(context.Background(), "1", "2")
+
+	if !errors.Is(err, gitlab.ErrResponseTooLarge) {
+		t.Errorf("GetMergeRequest error = %v, want ErrResponseTooLarge", err)
 	}
 }

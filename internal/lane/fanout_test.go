@@ -585,3 +585,53 @@ func TestFanout_GenerationFailureDetailGoesToLog(t *testing.T) {
 	}
 	t.Errorf("no log line names lane-two and its provider error; lines: %q", recorder.lines)
 }
+
+// panicProvider panics for prompts that carry the marker of panicLane and
+// answers like fanoutPromptProvider for every other lane.
+type panicProvider struct {
+	*fanoutPromptProvider
+	panicLane string
+	value     string
+}
+
+func (p *panicProvider) Generate(ctx context.Context, prompt string, opts ai.GenerateOptions) (string, error) {
+	if strings.Contains(prompt, fanoutTemplateMarker(p.panicLane)) {
+		panic(p.value)
+	}
+	return p.fanoutPromptProvider.Generate(ctx, prompt, opts)
+}
+
+// TestFanout_LanePanicBecomesLaneFailure verifies that a panic inside one lane
+// goroutine ends only that lane: it is a fixed-reason failure, the siblings
+// succeed, and the panic value and stack reach the lane logger.
+func TestFanout_LanePanicBecomesLaneFailure(t *testing.T) {
+	lanes := fanoutTestLanes("lane-one", "lane-two", "lane-three")
+	provider := &panicProvider{
+		fanoutPromptProvider: newFanoutPromptProvider(lanes),
+		panicLane:            "lane-two",
+		value:                "provider exploded PANIC-VALUE-7",
+	}
+	input := fanoutTestInput(t, lanes, provider, "PANIC-DIFF")
+	logger := &recordingWarnLogger{}
+	input.Logger = logger
+
+	got, err := Fanout(context.Background(), input)
+	if err != nil {
+		t.Fatalf("Fanout error = %v, want nil for an isolated lane panic", err)
+	}
+	assertFanoutFinding(t, got.LaneResults, "lane-one")
+	assertFanoutFinding(t, got.LaneResults, "lane-three")
+	failure, ok := fanoutFailureByID(got.Failures, "lane-two")
+	if !ok {
+		t.Fatalf("Failures do not contain lane-two: %#v", got.Failures)
+	}
+	if failure.Reason != "lane panicked" {
+		t.Errorf("lane-two Reason = %q, want %q", failure.Reason, "lane panicked")
+	}
+	logger.mu.Lock()
+	defer logger.mu.Unlock()
+	joined := strings.Join(logger.warnings, "\n")
+	if !strings.Contains(joined, "PANIC-VALUE-7") || !strings.Contains(joined, "goroutine") {
+		t.Errorf("lane logger lines = %q, want the panic value and a stack", joined)
+	}
+}

@@ -7,14 +7,33 @@ import (
 	"mrinspect/internal/reviewer"
 )
 
-// stripControl removes control characters other than \n and \t.
+// stripControl removes the characters that can hide or reorder text on a
+// terminal or in a viewer: control characters other than \n and \t, Unicode
+// format characters (category Cf: bidi overrides and isolates, zero-width
+// characters, the byte order mark) and the line and paragraph separators
+// U+2028 and U+2029.
 func stripControl(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+		if r == '\n' || r == '\t' || !isHiddenRune(r) {
+			return r
+		}
+		return -1
+	}, s)
+}
+
+// stripLineControl is stripControl for single-line values: \n and \t go too.
+func stripLineControl(s string) string {
+	return strings.Map(func(r rune) rune {
+		if isHiddenRune(r) || r == '\n' || r == '\t' {
 			return -1
 		}
 		return r
 	}, s)
+}
+
+// isHiddenRune reports whether r is one of the characters stripControl drops.
+func isHiddenRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029'
 }
 
 // toItems returns a copy of in with stripControl applied to every string field

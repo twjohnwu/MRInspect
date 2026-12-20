@@ -23,6 +23,8 @@ import (
 const (
 	mcpReviewTimeout = 600 * time.Second
 	mcpNoteByteLimit = 64 << 20
+	// mcpResponseByteLimit caps one GitLab MR details or changes response.
+	mcpResponseByteLimit = 32 << 20
 )
 
 // runMCP starts the stdio MCP server and returns the process exit code. Every
@@ -81,7 +83,7 @@ func buildMCPDeps(cfg config.Config, mcpCfg mcpserver.Config, log *logger.Logger
 		Cfg: cfg,
 		MCP: mcpCfg,
 		GitLabFor: func(c config.Config, l *logger.Logger) interfaces.IGitLabClient {
-			return gitlab.NewClient(c, l)
+			return gitlab.NewClient(c, l, gitlab.WithMaxResponseBytes(mcpResponseByteLimit))
 		},
 		ProviderFor:   ai.NewProvider,
 		LogWriter:     stderr,

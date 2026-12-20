@@ -62,8 +62,9 @@ func (s *Server) reviewMR(ctx context.Context, in reviewMRInput) (*mcp.CallToolR
 		return fail(code, msg)
 	}
 	defer release()
-	callLog = newCallLogger(s.deps, forceMCPSettings(s.deps.Cfg, mode))
-	r, err := newCallReviewerWithLogger(s.deps, in.ProjectID, strconv.Itoa(in.MRIID), mode, callLog)
+	cfg := forceMCPSettings(s.deps.Cfg, mode) // built once; every part of the call gets this copy
+	callLog = newCallLogger(s.deps, cfg)
+	r, err := newCallReviewerWithLogger(s.deps, cfg, in.ProjectID, strconv.Itoa(in.MRIID), callLog)
 	if err != nil {
 		s.logFailure(in, mode, codeInternalError, "setup", nil)
 		return fail(codeInternalError, "the review could not be set up")
@@ -86,26 +87,28 @@ func (s *Server) reviewMR(ctx context.Context, in reviewMRInput) (*mcp.CallToolR
 		s.logFailure(in, mode, code, stageOf(err), err)
 		return fail(code, msg)
 	}
-	if len(outcome.ReviewText) > maxReviewTextBytes {
+	// Model and GitLab text is cleaned before the size cap, so the cap applies
+	// to what the client receives.
+	reviewText, headSHA := stripControl(outcome.ReviewText), stripLineControl(outcome.HeadSHA)
+	if len(reviewText) > maxReviewTextBytes {
 		s.logFailure(in, mode, codeReviewFailed, "result", nil)
 		return fail(codeReviewFailed, msgReviewTooLarge)
 	}
-	if s.beforeStore != nil {
-		s.beforeStore(reviewCtx)
-	}
-	// The call may have ended since the check above; it then leaves no data.
+	id := s.store.Put(storedReview{
+		ProjectID: in.ProjectID, MRIID: in.MRIID, HeadSHA: headSHA,
+		Mode: mode, ReviewText: reviewText, Findings: outcome.Findings,
+	})
+	// The call may have ended while the result was being stored; a finished
+	// call leaves no data, so the entry goes again.
 	if code, msg, done := contextFailure(ctx, reviewCtx); done {
+		s.store.Delete(id)
 		s.logFailure(in, mode, code, "result", nil)
 		return fail(code, msg)
 	}
-	id := s.store.Put(storedReview{
-		ProjectID: in.ProjectID, MRIID: in.MRIID, HeadSHA: outcome.HeadSHA,
-		Mode: mode, ReviewText: outcome.ReviewText, Findings: outcome.Findings,
-	})
 	result = codeOK
 	return nil, reviewMROutput{
-		ReviewID: id, ProjectID: in.ProjectID, MRIID: in.MRIID, HeadSHA: outcome.HeadSHA,
-		Mode: mode, ReviewText: outcome.ReviewText, Findings: findingsSummary(outcome.Findings),
+		ReviewID: id, ProjectID: in.ProjectID, MRIID: in.MRIID, HeadSHA: headSHA,
+		Mode: mode, ReviewText: reviewText, Findings: findingsSummary(outcome.Findings),
 	}, nil
 }
 
@@ -200,12 +203,23 @@ func findingsSummary(res reviewer.FindingsResult) reviewFindings {
 	return reviewFindings{Available: true, Partial: &partial, Count: &count, Items: items}
 }
 
-// acquirePermit waits for the one-review-at-a-time permit (REQ-03). On success
+// acquirePermit waits for the one-review-at-a-time permit (REQ-03), with at most
+// maxQueuedReviews calls waiting; a call beyond that gets busy at once. On success
 // it returns the release func; the caller defers it so the permit is handed
 // back only after the review function has returned. When ctx ends first it
 // returns a nil release with the cancelled/timeout code and writes an Info log.
 func (s *Server) acquirePermit(ctx context.Context) (release func(), code, msg string) {
-	s.queued.Add(1)
+	select {
+	case s.permit <- struct{}{}:
+		return func() { <-s.permit }, "", ""
+	default:
+	}
+	// The permit is taken: wait, unless maxQueuedReviews calls already do.
+	if s.queued.Add(1) > maxQueuedReviews {
+		s.queued.Add(-1)
+		s.log.Info("review_mr rejected: wait queue full", "code", codeBusy)
+		return nil, codeBusy, msgBusy
+	}
 	defer s.queued.Add(-1)
 	select {
 	case s.permit <- struct{}{}:
@@ -221,3 +235,7 @@ func (s *Server) acquirePermit(ctx context.Context) (release func(), code, msg s
 func (s *Server) waiting() int {
 	return int(s.queued.Load())
 }
+
+// maxQueuedReviews is how many review_mr calls may wait for the review permit;
+// a call beyond that returns busy at once.
+const maxQueuedReviews = 4

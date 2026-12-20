@@ -3,6 +3,7 @@ package lane
 import (
 	"context"
 	"fmt"
+	"runtime/debug"
 	"strconv"
 
 	"golang.org/x/sync/errgroup"
@@ -92,6 +93,16 @@ func Fanout(ctx context.Context, input FanoutInput) (FanoutResult, error) {
 		}
 
 		group.Go(func() error {
+			// A panic in one lane would end the whole process; it becomes that
+			// lane's failure instead.
+			defer func() {
+				if r := recover(); r != nil {
+					if input.Logger != nil {
+						input.Logger.Warnf("lane %s panicked: %v\n%s", declaration.ID, r, debug.Stack())
+					}
+					results[index] = failedLane(declaration.ID, FailureKindGenerate, "lane panicked")
+				}
+			}()
 			results[index] = executeLaneWithOptions(
 				ctx,
 				composeInput(input, declaration, lane.budget, composer),

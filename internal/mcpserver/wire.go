@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -8,6 +9,7 @@ import (
 	"mrinspect/internal/config"
 	"mrinspect/internal/diff"
 	mrerrors "mrinspect/internal/errors"
+	"mrinspect/internal/gitlab"
 	"mrinspect/internal/interfaces"
 	"mrinspect/internal/logger"
 	"mrinspect/internal/project"
@@ -19,7 +21,8 @@ import (
 // forceMCPSettings returns a copy of cfg with the settings every review_mr
 // call fixes, whatever the process environment says. The seven forced fields
 // are scalars of value-typed structs, so the copy shares no state that the
-// forcing could change in cfg.
+// forcing could change in cfg. Callers build it once per call and pass it down.
+// Every top-level field of config.Config has a decision in forced_test.go.
 func forceMCPSettings(cfg config.Config, mode string) config.Config {
 	cfg.ReviewMode = mode
 	cfg.SelfReflection = false
@@ -28,6 +31,7 @@ func forceMCPSettings(cfg config.Config, mode string) config.Config {
 	cfg.ReviewDumpEnabled = false
 	cfg.API.AILogDir = ""
 	cfg.MetricsFile = ""
+	cfg.ErrorReporting.PostToMR = false
 	return cfg
 }
 
@@ -67,21 +71,15 @@ func newCallLogger(deps Deps, cfg config.Config) *logger.Logger {
 	return logger.NewRedactingWithWriter(level, cfg.MetricsFile, w, CredentialSecrets(deps.Cfg))
 }
 
-// newCallReviewer builds the reviewer for one review_mr call from the forced
-// config, with its own logger, GitLab client and provider.
-func newCallReviewer(deps Deps, projectID, mrIID, mode string) (*reviewer.MRInspectReviewer, error) {
-	log := newCallLogger(deps, forceMCPSettings(deps.Cfg, mode))
-	return newCallReviewerWithLogger(deps, projectID, mrIID, mode, log)
-}
-
-// newCallReviewerWithLogger is newCallReviewer with the call's logger supplied
-// by the caller, which reads its counters when the call ends.
-func newCallReviewerWithLogger(deps Deps, projectID, mrIID, mode string, log *logger.Logger) (*reviewer.MRInspectReviewer, error) {
+// newCallReviewerWithLogger builds the reviewer for one review_mr call. cfg is the forced
+// config of the call (forceMCPSettings, built once by the caller) and log is
+// the call's logger, whose counters the caller reads when the call ends. The
+// reviewer's GitLab client is read-only.
+func newCallReviewerWithLogger(deps Deps, cfg config.Config, projectID, mrIID string, log *logger.Logger) (*reviewer.MRInspectReviewer, error) {
 	if deps.GitLabFor == nil || deps.ProviderFor == nil {
 		return nil, errors.New("GitLabFor and ProviderFor must be set")
 	}
-	cfg := forceMCPSettings(deps.Cfg, mode)
-	gc := deps.GitLabFor(cfg, log)
+	gc := newCallGitLab(deps, cfg, log)
 	provider, err := deps.ProviderFor(cfg, log)
 	if err != nil {
 		return nil, err
@@ -113,4 +111,29 @@ func wireStartupProject(r *reviewer.MRInspectReviewer, deps Deps, projectID stri
 	if deps.MultiLane != nil {
 		r.SetMultiLaneReviewPath(*deps.MultiLane)
 	}
+}
+
+// errReadOnly is what every write method of readOnlyGitLab returns.
+var errReadOnly = errors.New("mcp: GitLab writes are disabled")
+
+// readOnlyGitLab is a GitLab client that cannot write: the review_mr path never
+// posts, and this makes it a property of the type instead of a convention.
+// Every method that writes is overridden and returns errReadOnly without
+// touching the network; the rest pass through to the embedded client.
+type readOnlyGitLab struct {
+	interfaces.IGitLabClient
+}
+
+func (readOnlyGitLab) PostNote(context.Context, string, string, string) (gitlab.Note, error) {
+	return gitlab.Note{}, errReadOnly
+}
+
+func (readOnlyGitLab) UpdateNote(context.Context, string, string, int, string) (gitlab.Note, error) {
+	return gitlab.Note{}, errReadOnly
+}
+
+// newCallGitLab builds the GitLab client of one call from the forced config.
+// Every client the mcp server hands out goes through it.
+func newCallGitLab(deps Deps, cfg config.Config, log *logger.Logger) interfaces.IGitLabClient {
+	return readOnlyGitLab{IGitLabClient: deps.GitLabFor(cfg, log)}
 }

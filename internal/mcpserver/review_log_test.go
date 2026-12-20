@@ -7,49 +7,56 @@ import (
 	"time"
 )
 
+// endingStore wraps the review store and, once Put has stored the result, runs
+// afterPut: the controlled point at which the call ends in these tests.
+type endingStore struct {
+	reviewStorer
+	afterPut func()
+}
+
+func (s *endingStore) Put(r storedReview) string {
+	id := s.reviewStorer.Put(r)
+	s.afterPut()
+	return id
+}
+
 // TestReviewMR_CancelAfterReviewStoresNothing covers REQ-03 (cancellation wins
-// and leaves no data) for a call that ends after the review finished but before
-// its result is stored.
+// and leaves no data) for a call that ends after the review finished, while
+// its result is being stored.
 func TestReviewMR_CancelAfterReviewStoresNothing(t *testing.T) {
 	cases := []struct {
 		name    string
 		code    string
 		timeout time.Duration
-		hook    func(cancel context.CancelFunc) func(context.Context)
+		// afterPut ends the call; the wrapper runs it right after the store Put.
+		afterPut func(cancel context.CancelFunc)
 	}{
-		{"caller cancels", "cancelled", time.Second, func(cancel context.CancelFunc) func(context.Context) {
-			return func(context.Context) { cancel() }
-		}},
-		{"review deadline passes", "timeout", time.Second, func(context.CancelFunc) func(context.Context) {
-			return func(reviewCtx context.Context) { <-reviewCtx.Done() }
-		}},
+		{"caller cancels", "cancelled", time.Second, func(cancel context.CancelFunc) { cancel() }},
+		// The review deadline is 300ms; sleeping past it ends the review context.
+		{"review deadline passes", "timeout", 300 * time.Millisecond, func(context.CancelFunc) { time.Sleep(450 * time.Millisecond) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// GIVEN a review that succeeds, and a call that ends right after it
+			// GIVEN a review that succeeds, and a call that ends right after Put
 			env := newFailureEnv(t)
 			env.timeout = tc.timeout
-			if tc.code == "timeout" {
-				env.timeout = 300 * time.Millisecond
-			}
 			srv, err := New(env.deps())
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			hooked := false
-			hook := tc.hook(cancel)
-			srv.beforeStore = func(reviewCtx context.Context) { hooked = true; hook(reviewCtx) }
+			put := false
+			srv.store = &endingStore{reviewStorer: srv.store, afterPut: func() { put = true; tc.afterPut(cancel) }}
 
 			// WHEN review_mr runs
 			res, _, err := srv.reviewMR(ctx, reviewMRInput{ProjectID: fixtureProjectID, MRIID: fixtureMRIID})
 
-			// THEN the hook ran, the result is the failure, nothing is stored
+			// THEN the result was stored and removed again, and is the failure
 			if err != nil {
 				t.Fatalf("protocol error: %v", err)
 			}
-			if !hooked {
+			if !put {
 				t.Fatalf("the review ended before the store step; fixture too slow")
 			}
 			if res == nil || !res.IsError || !strings.HasPrefix(resultText(res), tc.code+": ") {

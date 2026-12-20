@@ -28,6 +28,8 @@ const (
 	codeDiffRejected      = "diff_rejected"
 	codeReviewFailed      = "review_failed"
 	codeInternalError     = "internal_error"
+	codeBusy              = "busy"
+	codeTooLarge          = "too_large"
 )
 
 // toolError builds a tool error result. msg must be written by this package:
@@ -55,6 +57,8 @@ const (
 	msgReviewFailed      = "the AI review could not be produced"
 	msgReviewTooLarge    = "the review text exceeds the size limit"
 	msgInternal          = "the review failed"
+	msgBusy              = "another review is running and the wait queue is full"
+	msgTooLarge          = "the merge request data exceeds the size limit"
 )
 
 // contextFailure reports the cancelled or timeout code when the call is over.
@@ -92,6 +96,9 @@ func classify(err error) (code, msg string) {
 	var ve *validator.ValidationError
 	if errors.As(err, &se) {
 		return statusFailure(se)
+	}
+	if errors.Is(err, gitlab.ErrResponseTooLarge) {
+		return codeTooLarge, msgTooLarge
 	}
 	if errors.As(err, &re) || errors.Is(err, gitlab.ErrNotesTooLarge) {
 		return codeGitLabError, msgGitLabError

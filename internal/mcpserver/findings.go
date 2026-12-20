@@ -9,7 +9,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"mrinspect/internal/gitlab"
-	"mrinspect/internal/interfaces"
 	"mrinspect/internal/reviewer"
 )
 
@@ -135,11 +134,7 @@ func (s *Server) trustedReviewNotes(ctx context.Context, projectID, mrIID string
 		return nil, &noteFailure{codeInternalError, msgInternal}
 	}
 	cfg := forceMCPSettings(s.deps.Cfg, s.deps.Cfg.ReviewMode)
-	gc := s.deps.GitLabFor(cfg, newCallLogger(s.deps, cfg))
-	botIDs, err := s.botUserIDs(ctx, gc)
-	if err != nil {
-		return nil, newNoteFailure(ctx, err)
-	}
+	gc := newCallGitLab(s.deps, cfg, newCallLogger(s.deps, cfg))
 	limit := s.deps.NoteByteLimit
 	if limit == 0 {
 		limit = defaultNoteByteLimit
@@ -148,28 +143,15 @@ func (s *Server) trustedReviewNotes(ctx context.Context, projectID, mrIID string
 	if err != nil {
 		return nil, newNoteFailure(ctx, err)
 	}
-	return selectReviewNotes(notes, botIDs), nil
+	// Only the configured bot user IDs are trusted; none configured trusts no
+	// note. New refuses to build a server without any.
+	return selectReviewNotes(notes, s.deps.MCP.BotUserIDs), nil
 }
 
 // newNoteFailure maps a failed GitLab read to classifyNotes's code and message.
 func newNoteFailure(ctx context.Context, err error) *noteFailure {
 	code, msg := classifyNotes(ctx, err)
 	return &noteFailure{code, msg}
-}
-
-// botUserIDs returns the configured bot user IDs. With none configured the
-// token owner is the bot (REQ-01: LoadConfig always fills the list in
-// production, so the lookup only runs for a Server built without it). An ID
-// that is not positive is never trusted.
-func (s *Server) botUserIDs(ctx context.Context, gc interfaces.IGitLabClient) ([]int, error) {
-	if len(s.deps.MCP.BotUserIDs) > 0 {
-		return s.deps.MCP.BotUserIDs, nil
-	}
-	me, err := gc.CurrentUser(ctx)
-	if err != nil || me.ID <= 0 {
-		return nil, err
-	}
-	return []int{me.ID}, nil
 }
 
 // selectReviewNotes returns the notes written by one of botIDs whose first line

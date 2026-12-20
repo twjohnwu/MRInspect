@@ -31,10 +31,25 @@ type Client struct {
 	apiBase    string
 	retry      RetryConfig
 	log        *logger.Logger
+
+	// maxResponseBytes caps the bytes read from one MR details or changes
+	// response; zero means unbounded.
+	maxResponseBytes int64
 }
 
-func NewClient(cfg config.Config, log *logger.Logger) *Client {
-	return &Client{
+// ClientOption configures a Client.
+type ClientOption func(*Client)
+
+// WithMaxResponseBytes caps the bytes read from one response of the JSON
+// calls (MR details, changes, compare, ...). A response over the cap fails
+// with ErrResponseTooLarge after at most maxBytes+1 bytes were read. Zero or
+// less leaves the client unbounded, which is the default.
+func WithMaxResponseBytes(maxBytes int64) ClientOption {
+	return func(c *Client) { c.maxResponseBytes = max(maxBytes, 0) }
+}
+
+func NewClient(cfg config.Config, log *logger.Logger, opts ...ClientOption) *Client {
+	c := &Client{
 		httpClient: &http.Client{
 			Timeout:       time.Duration(cfg.API.TimeoutMs) * time.Millisecond,
 			CheckRedirect: RedirectPolicy,
@@ -49,6 +64,10 @@ func NewClient(cfg config.Config, log *logger.Logger) *Client {
 		},
 		log: log,
 	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
 }
 
 // CurrentUser returns the user associated with the configured token.
@@ -230,7 +249,7 @@ func (c *Client) getJSON(ctx context.Context, path string, out any) error {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	return decodeResponse(resp, out)
+	return decodeResponse(resp, out, c.maxResponseBytes)
 }
 
 func (c *Client) postJSON(ctx context.Context, path string, payload, out any) error {
@@ -259,7 +278,7 @@ func (c *Client) writeJSON(ctx context.Context, method, path string, payload, ou
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	return decodeResponse(resp, out)
+	return decodeResponse(resp, out, c.maxResponseBytes)
 }
 
 func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Response, error) {
@@ -317,16 +336,25 @@ func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Resp
 	}
 }
 
-// decodeResponse reads resp's body and decodes it into out, closing the body.
-func decodeResponse(resp *http.Response, out any) error {
+// decodeResponse reads resp's body (at most maxBytes when above zero) and
+// decodes it into out, closing the body.
+func decodeResponse(resp *http.Response, out any, maxBytes int64) error {
 	defer func() { _ = resp.Body.Close() }()
 
-	data, err := io.ReadAll(resp.Body)
+	var body io.Reader = resp.Body
+	if maxBytes > 0 {
+		// One byte past the limit makes overflow detectable without reading on.
+		body = io.LimitReader(resp.Body, maxBytes+1)
+	}
+	data, err := io.ReadAll(body)
 	if err != nil {
 		return RequestError{Err: err}
 	}
 	if resp.StatusCode >= 400 {
 		return newStatusError(resp.StatusCode, data)
+	}
+	if maxBytes > 0 && int64(len(data)) > maxBytes {
+		return ErrResponseTooLarge
 	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return RequestError{Err: err}
@@ -366,3 +394,7 @@ func (c *Client) ListNotesBounded(ctx context.Context, projectID, mrIID string, 
 	}
 	return c.listNotes(ctx, projectID, mrIID, maxBytes)
 }
+
+// ErrResponseTooLarge is returned when a response exceeds the client's
+// per-response byte limit (WithMaxResponseBytes).
+var ErrResponseTooLarge = errors.New("gitlab: response exceeds size limit")

@@ -21,7 +21,7 @@ const serverWait = 5 * time.Second
 
 // newTestDeps returns the smallest Deps that New accepts; later tasks extend it.
 func newTestDeps() Deps {
-	return Deps{ReviewTimeout: time.Second, NoteByteLimit: 1 << 20}
+	return Deps{MCP: Config{BotUserIDs: []int{findingsBotID}}, ReviewTimeout: time.Second, NoteByteLimit: 1 << 20}
 }
 
 // connectServer runs srv over in-memory transports and returns a client session.
@@ -354,9 +354,7 @@ func (e *allowlistEnv) outsideCalls() (factories, gitlabCalls, providerCalls int
 
 // storedCount is the number of reviews held in memory.
 func (e *allowlistEnv) storedCount() int {
-	e.srv.store.mu.Lock()
-	defer e.srv.store.mu.Unlock()
-	return len(e.srv.store.order)
+	return e.srv.store.Len()
 }
 
 // requireToolError fails unless res is a tool error whose text is

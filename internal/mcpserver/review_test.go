@@ -374,7 +374,7 @@ func TestReviewMR_TextMatchesPostedNoteBody(t *testing.T) {
 // text (upstream bodies, token) or the log (diff and model reply content).
 const (
 	upstreamCanary = "UPSTREAMBODYK7"
-	tokenCanary    = "glpat-TOKENCANARYZ3"
+	tokenCanary    = "fake-TOKENCANARYZ3"
 	diffCanary     = "DIFFCANARYM2"
 	replyCanary    = "REPLYCANARYQ4"
 )

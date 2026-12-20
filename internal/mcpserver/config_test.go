@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const fakeToken = "glpat-fake-token-value"
+const fakeToken = "fake-gitlab-token-value"
 
 // envFrom builds a lookupEnv from a map; a key present with value "" is
 // "set to empty", an absent key is "unset".

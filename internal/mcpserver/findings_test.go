@@ -340,12 +340,25 @@ func TestListFindings_TrustsOnlyBotAuthors(t *testing.T) {
 		}
 	})
 
-	t.Run("no bot IDs configured: the token user (9) is the bot", func(t *testing.T) {
-		env := newFindingsEnv(t, Config{}, spec)
-		env.gl.SetCurrentUser(gitlab.Author{ID: 9}, nil)
-		out := okOutput(t, env.callMR(t, nil))
-		if out["status"] != "ok" || out["total_count"] != float64(3) || out["note_id"] != float64(3) {
-			t.Errorf("got status=%v total_count=%v note_id=%v, want ok/3/3", out["status"], out["total_count"], out["note_id"])
+	t.Run("no bot IDs configured: no note is trusted and the token user is never asked", func(t *testing.T) {
+		// New refuses this configuration, so the server is built by hand.
+		gl := &testfake.FakeGitLabClient{DefaultListNotesResponse: testfake.ListNotesResponse{Notes: spec}}
+		gl.SetCurrentUser(gitlab.Author{ID: 9}, nil)
+		deps := newTestDeps()
+		deps.MCP = Config{}
+		deps.GitLabFor = func(config.Config, *logger.Logger) interfaces.IGitLabClient { return gl }
+		s := &Server{deps: deps}
+
+		notes, failed := s.trustedReviewNotes(context.Background(), "1", "2")
+
+		if failed != nil {
+			t.Fatalf("trustedReviewNotes failed: %+v", failed)
+		}
+		if len(notes) != 0 {
+			t.Errorf("trusted notes = %d, want 0 (the author-9 note must not count)", len(notes))
+		}
+		if n := gl.CurrentUserCallCount(); n != 0 {
+			t.Errorf("CurrentUser calls = %d, want 0", n)
 		}
 	})
 

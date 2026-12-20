@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -37,18 +38,19 @@ type Server struct {
 	deps  Deps
 	srv   *mcp.Server
 	log   *logger.Logger
-	store *reviewStore
+	store reviewStorer
 
 	permit chan struct{} // capacity 1: held by the one review_mr running
 	queued atomic.Int32  // review_mr calls waiting for permit
-
-	// beforeStore, when set, runs in review_mr after the review finished and
-	// before the result is stored. Test hook; nil in production.
-	beforeStore func(reviewCtx context.Context)
 }
 
 // New builds the server and registers the three tools.
 func New(deps Deps) (*Server, error) {
+	// LoadConfig always fills the list in production; this keeps a Server built
+	// any other way from trusting no note, or a note without an author.
+	if len(deps.MCP.BotUserIDs) == 0 || slices.ContainsFunc(deps.MCP.BotUserIDs, func(id int) bool { return id <= 0 }) {
+		return nil, errors.New("MCP.BotUserIDs must hold at least one positive user ID")
+	}
 	w := io.Discard
 	if deps.LogWriter != nil {
 		w = deps.LogWriter
@@ -129,21 +131,6 @@ func guarded[In, Out any](ctx context.Context, log *logger.Logger, in In, h hand
 		}
 	}()
 	return h(ctx, in)
-}
-
-// addProbeTool registers an extra tool named name whose handler calls fn,
-// through the same panic-catching wrapper the production tools use. Test hook.
-func (s *Server) addProbeTool(name string, fn func(ctx context.Context) (string, error)) {
-	type probeIn struct{}
-	type probeOut struct{}
-	registerTool(s, &mcp.Tool{Name: name, Description: "probe"},
-		func(ctx context.Context, _ probeIn) (*mcp.CallToolResult, probeOut, error) {
-			text, err := fn(ctx)
-			if err != nil {
-				return nil, probeOut{}, err
-			}
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, probeOut{}, nil
-		})
 }
 
 // reviewMRInput is the review_mr input.

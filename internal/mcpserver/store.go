@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"slices"
 	"sync"
 
 	"mrinspect/internal/reviewer"
@@ -80,4 +81,26 @@ func (st *reviewStore) Len() int {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return len(st.order)
+}
+
+// Delete removes the review stored under id; an unknown id is a no-op.
+func (st *reviewStore) Delete(id string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if _, ok := st.reviews[id]; !ok {
+		return
+	}
+	delete(st.reviews, id)
+	if i := slices.Index(st.order, id); i >= 0 {
+		st.order = slices.Delete(st.order, i, i+1)
+	}
+}
+
+// reviewStorer is the store the server works against. reviewStore is the only
+// production implementation; tests wrap it to end a call at a chosen point.
+type reviewStorer interface {
+	Put(r storedReview) string
+	Get(id string) (storedReview, bool)
+	Delete(id string)
+	Len() int
 }

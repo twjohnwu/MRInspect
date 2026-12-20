@@ -73,3 +73,17 @@ func TestStore_KeepsNewest32(t *testing.T) {
 		t.Errorf("list_findings: text want prefix review_not_found, got %q", text)
 	}
 }
+
+func TestReviewStore_Delete(t *testing.T) {
+	st := newReviewStore()
+	id := st.Put(storedReview{ProjectID: "1"})
+	other := st.Put(storedReview{ProjectID: "2"})
+	st.Delete(id)
+	st.Delete("unknown")
+	if _, ok := st.Get(id); ok {
+		t.Errorf("review %s still stored after Delete", id)
+	}
+	if _, ok := st.Get(other); !ok || st.Len() != 1 {
+		t.Errorf("Delete removed another review: len = %d", st.Len())
+	}
+}
