@@ -1,6 +1,7 @@
 package diffbudget
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -72,6 +73,10 @@ type Options struct {
 	// checks. Its zero value preserves the legacy API-body accounting.
 	Render RenderFunc
 }
+
+// ErrCannotFit marks a diff that still exceeds the budget after every reducible
+// file was dropped.
+var ErrCannotFit = errors.New("diffbudget: diff cannot fit budget")
 
 // Reduce drops whole changed files until the diff fits both configured budgets.
 func Reduce(changes []gitlab.Change, opts Options) ([]gitlab.Change, []DroppedFile, error) {

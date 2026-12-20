@@ -71,7 +71,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`；`go test ./internal/reviewer/ -count=1` 全綠（`Run` 的行為不變）。
 - Verification command: `go test ./internal/mcpserver/ -run 'TestReviewMR_ReturnsTextAndFindingsWithoutPosting|TestReviewMR_TextMatchesPostedNoteBody' -count=1 -v`
 
-## T7 `[ ]` `S-07,S-08` [MODIFY] `review_mr` 的失敗分類與不可用的 findings
+## T7 `[wip]` `S-07,S-08` [MODIFY] `review_mr` 的失敗分類與不可用的 findings
 
 - 檔案：`internal/mcpserver/errors.go`（`classify`）、`internal/mcpserver/review.go`、`internal/diffbudget/diffbudget.go`（`Reduce` :77，:175 的錯誤包住 NEW sentinel `ErrCannotFit`）、`internal/reviewer/reviewer.go`（`generateReviewWithFindings` :487，:565 的錯誤包住 NEW sentinel `ErrGenerateFailed`）、`internal/mcpserver/review_test.go`
 - RED：`TestReviewMR_FailuresReturnCodesAndNeverPost`（REQ-03 / S-07，表格驅動，列與 spec「`review_mr` 的錯誤」中 Scenario 為 S-07 的列一一對應；`project_not_allowed` 屬 S-18，不在這裡；「沒有收到 HTTP 回應」這一列由假 client 回傳 `gitlab.RequestError`）、`TestReviewMR_UnavailableFindingsCarryNoCount`（REQ-03 / S-08；這個 task 先寫 single 的情況，multi 所有 lane 都失敗的情況在 T9 接上 multi 之後補進同一個函式）。S-07 要逾時，所以本 task 一併加入 `context.WithTimeout`（`Deps.ReviewTimeout`）。stub：`classify` 一律回 `internal_error`。

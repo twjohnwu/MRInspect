@@ -2,6 +2,7 @@ package reviewer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -20,6 +21,9 @@ import (
 	"mrinspect/internal/rag"
 	"mrinspect/internal/rag/resources"
 )
+
+// ErrGenerateFailed marks a review whose every generation attempt failed.
+var ErrGenerateFailed = errors.New("reviewer: all generation attempts failed")
 
 // ReviewNoteMarker identifies review notes owned by MRInspect.
 const ReviewNoteMarker = "<!-- mrinspect:review -->"

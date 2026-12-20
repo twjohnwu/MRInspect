@@ -26,3 +26,9 @@ func toolError(code, msg string) *mcp.CallToolResult {
 		Content: []mcp.Content{&mcp.TextContent{Text: code + ": " + msg}},
 	}
 }
+
+// classify maps a review failure to its tool error code and message. Stub: the
+// classification arrives with T7 GREEN.
+func classify(err error) (code string, msg string) {
+	return codeInternalError, "the review failed"
+}

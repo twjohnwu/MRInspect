@@ -3,12 +3,16 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -362,4 +366,388 @@ func TestReviewMR_TextMatchesPostedNoteBody(t *testing.T) {
 	if n := mcpGL.PostNoteCallCount() + mcpGL.UpdateNoteCallCount(); n != 0 {
 		t.Errorf("review_mr wrote to GitLab %d times, want 0", n)
 	}
+}
+
+// Canary strings for the failure tests: each one must never reach a tool error
+// text (upstream bodies, token) or the log (diff and model reply content).
+const (
+	upstreamCanary = "UPSTREAMBODYK7"
+	tokenCanary    = "glpat-TOKENCANARYZ3"
+	diffCanary     = "DIFFCANARYM2"
+	replyCanary    = "REPLYCANARYQ4"
+)
+
+// syncBuffer is a log sink that is safe to write from the review goroutines.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// failureEnv is one S-07 fixture: a fake GitLab, a fake provider response and
+// the config, all adjustable by a row before the server is built.
+type failureEnv struct {
+	gl          *testfake.FakeGitLabClient
+	cfg         config.Config
+	response    testfake.ProviderResponse
+	providerErr error // when set, ProviderFor fails
+	timeout     time.Duration
+	log         *syncBuffer
+
+	mu        sync.Mutex
+	providers []*testfake.FakeProvider
+}
+
+// newFailureEnv returns a fixture that would review successfully, with the
+// canaries planted in the diff and the model reply.
+func newFailureEnv(t *testing.T) *failureEnv {
+	t.Helper()
+	gl := newFixtureGitLab()
+	gl.DefaultMRChangesResponse = testfake.MRChangesResponse{Changes: gitlab.MRChangesResponse{
+		Changes: []gitlab.Change{{
+			OldPath: "small.go", NewPath: "small.go",
+			Diff: "@@ -1,2 +1,3 @@\n package a\n+var x = \"" + diffCanary + "\"\n",
+		}},
+		SHA: fixtureHeadSHA,
+	}}
+	cfg := fixtureConfig(t)
+	cfg.GitLabToken = tokenCanary
+	cfg.ReviewDumpEnabled = true // forced off per call; the dump must not leak either
+	reply := "## Code Review\n## Findings\n| Severity | File | Issue |\n|---|---|---|\n" +
+		"| low | small.go | " + replyCanary + " |\n## Verdict\nLooks fine overall, nothing blocks merging this change.\n"
+	return &failureEnv{
+		gl: gl, cfg: cfg, response: testfake.ProviderResponse{Output: reply},
+		timeout: time.Second, log: &syncBuffer{},
+	}
+}
+
+func (e *failureEnv) deps() Deps {
+	deps := newTestDeps()
+	deps.Cfg = e.cfg
+	deps.ReviewTimeout = e.timeout
+	deps.LogWriter = e.log
+	deps.GitLabFor = func(config.Config, *logger.Logger) interfaces.IGitLabClient { return e.gl }
+	deps.ProviderFor = func(config.Config, *logger.Logger) (ai.Provider, error) {
+		if e.providerErr != nil {
+			return nil, e.providerErr
+		}
+		p := &testfake.FakeProvider{DefaultResponse: e.response}
+		e.mu.Lock()
+		e.providers = append(e.providers, p)
+		e.mu.Unlock()
+		return p, nil
+	}
+	return deps
+}
+
+// providerCalls is the number of Generate calls made by all providers so far.
+func (e *failureEnv) providerCalls() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := 0
+	for _, p := range e.providers {
+		n += p.GenerateCallCount()
+	}
+	return n
+}
+
+// statusCause matches an error chain that carries a GitLab status code.
+func statusCause(status int) func(error) bool {
+	return func(err error) bool {
+		var se gitlab.StatusError
+		return errors.As(err, &se) && se.Status == status
+	}
+}
+
+// validationCause matches an error chain that carries a validator code.
+func validationCause(code string) func(error) bool {
+	return func(err error) bool {
+		var ve *validator.ValidationError
+		return errors.As(err, &ve) && ve.Code == code
+	}
+}
+
+// textCause matches an error whose text contains want. It is used for the two
+// causes that only get a sentinel in T7 GREEN (cannot fit, all attempts failed).
+func textCause(want string) func(error) bool {
+	return func(err error) bool { return strings.Contains(err.Error(), want) }
+}
+
+// TestReviewMR_FailuresReturnCodesAndNeverPost covers REQ-03 / S-07: every
+// failure row of the spec's review_mr error table returns its code, writes
+// nothing to GitLab, leaves the store as it was and leaks no upstream text.
+func TestReviewMR_FailuresReturnCodesAndNeverPost(t *testing.T) {
+	validIn := reviewMRInput{ProjectID: fixtureProjectID, MRIID: fixtureMRIID}
+	hugeReview := "## Code Review\n## Findings\n## Verdict\n" + replyCanary + "\n" + strings.Repeat("x", 950000)
+	var badJSON struct{}
+	jsonErr := json.Unmarshal([]byte("{"), &badJSON)
+
+	type row struct {
+		name  string
+		code  string
+		in    reviewMRInput
+		setup func(*failureEnv)
+		// cause, when set, is checked against what ReviewWithoutPosting returns
+		// for the same fixture, so a wrong fixture fails loudly here instead of
+		// hiding behind the stub's internal_error.
+		cause func(error) bool
+		// cancel cancels the call once the provider has been called.
+		cancel bool
+		// ctxWait bounds the call; a missing timeout then ends at this limit.
+		ctxWait time.Duration
+	}
+	inWith := func(f func(*reviewMRInput)) reviewMRInput { in := validIn; f(&in); return in }
+	noReduction := func(e *failureEnv) { e.cfg.ModelLimits = "" }
+	rows := []row{
+		{name: "invalid_argument/empty project_id", code: "invalid_argument",
+			in: inWith(func(in *reviewMRInput) { in.ProjectID = "" })},
+		{name: "invalid_argument/non-digit project_id", code: "invalid_argument",
+			in: inWith(func(in *reviewMRInput) { in.ProjectID = "4a2" })},
+		{name: "invalid_argument/mr_iid zero", code: "invalid_argument",
+			in: inWith(func(in *reviewMRInput) { in.MRIID = 0 })},
+		{name: "invalid_argument/mr_iid negative", code: "invalid_argument",
+			in: inWith(func(in *reviewMRInput) { in.MRIID = -3 })},
+		{name: "invalid_argument/unknown mode", code: "invalid_argument",
+			in: inWith(func(in *reviewMRInput) { in.Mode = "deep" })},
+		{name: "cancelled/client cancels during the review", code: "cancelled", in: validIn, cancel: true,
+			setup: func(e *failureEnv) { e.response.Delay = time.Hour }},
+		{name: "timeout/review exceeds the time limit", code: "timeout", in: validIn,
+			setup: func(e *failureEnv) {
+				e.timeout = 30 * time.Millisecond
+				e.response.Delay = time.Hour
+			}},
+		{name: "not_found/GitLab 404", code: "not_found", in: validIn, cause: statusCause(404),
+			setup: func(e *failureEnv) {
+				e.gl.DefaultMergeRequestResponse.Err = fmt.Errorf("%s: %w", upstreamCanary, gitlab.StatusError{Status: 404})
+			}},
+		{name: "forbidden/GitLab 401", code: "forbidden", in: validIn, cause: statusCause(401),
+			setup: func(e *failureEnv) {
+				e.gl.DefaultMergeRequestResponse.Err = fmt.Errorf("%s: %w", upstreamCanary, gitlab.StatusError{Status: 401})
+			}},
+		{name: "forbidden/GitLab 403", code: "forbidden", in: validIn, cause: statusCause(403),
+			setup: func(e *failureEnv) {
+				e.gl.DefaultMergeRequestResponse.Err = fmt.Errorf("%s: %w", upstreamCanary, gitlab.StatusError{Status: 403})
+			}},
+		{name: "gitlab_error/other status 500", code: "gitlab_error", in: validIn, cause: statusCause(500),
+			setup: func(e *failureEnv) {
+				e.gl.DefaultMergeRequestResponse.Err = fmt.Errorf("%s: %w", upstreamCanary, gitlab.StatusError{Status: 500})
+			}},
+		{name: "gitlab_error/no HTTP response", code: "gitlab_error", in: validIn,
+			cause: func(err error) bool { var re gitlab.RequestError; return errors.As(err, &re) },
+			setup: func(e *failureEnv) {
+				e.gl.DefaultMergeRequestResponse.Err = fmt.Errorf("GetMergeRequest: %w", gitlab.RequestError{
+					Err: errors.New("Get https://gitlab.example/api?private_token=" + tokenCanary + ": " + upstreamCanary),
+				})
+			}},
+		{name: "gitlab_error/response cannot be parsed", code: "gitlab_error", in: validIn,
+			cause: func(err error) bool { var re gitlab.RequestError; return errors.As(err, &re) },
+			setup: func(e *failureEnv) {
+				e.gl.DefaultMRChangesResponse.Err = fmt.Errorf("GetMRChanges: %w", gitlab.RequestError{Err: jsonErr})
+			}},
+		{name: "invalid_mr/IID missing", code: "invalid_mr", in: validIn, cause: validationCause("INVALID_MR"),
+			setup: func(e *failureEnv) { e.gl.DefaultMergeRequestResponse.MergeRequest.IID = 0 }},
+		{name: "invalid_mr/title empty", code: "invalid_mr", in: validIn, cause: validationCause("INVALID_MR"),
+			setup: func(e *failureEnv) { e.gl.DefaultMergeRequestResponse.MergeRequest.Title = "" }},
+		{name: "diff_rejected/EMPTY_DIFF", code: "diff_rejected", in: validIn, cause: validationCause("EMPTY_DIFF"),
+			setup: func(e *failureEnv) { e.gl.DefaultMRChangesResponse.Changes.Changes = nil }},
+		{name: "diff_rejected/DIFF_TOO_LARGE", code: "diff_rejected", in: validIn, cause: validationCause("DIFF_TOO_LARGE"),
+			setup: func(e *failureEnv) {
+				noReduction(e)
+				e.cfg.Validation.MaxDiffSizeKB = 0.01
+			}},
+		{name: "diff_rejected/TOO_MANY_FILES", code: "diff_rejected", in: validIn, cause: validationCause("TOO_MANY_FILES"),
+			setup: func(e *failureEnv) {
+				noReduction(e)
+				e.cfg.Validation.MaxFilesChanged = 1
+				e.gl.DefaultMRChangesResponse.Changes.Changes = append(e.gl.DefaultMRChangesResponse.Changes.Changes,
+					gitlab.Change{OldPath: "other.go", NewPath: "other.go", Diff: "@@ -1,1 +1,2 @@\n package b\n+var y = 2\n"})
+			}},
+		{name: "diff_rejected/NO_SUPPORTED_FILES", code: "diff_rejected", in: validIn, cause: validationCause("NO_SUPPORTED_FILES"),
+			setup: func(e *failureEnv) { e.cfg.Validation.AllowedExtensions = []string{".py"} }},
+		{name: "diff_rejected/cannot fit the prompt budget", code: "diff_rejected", in: validIn, cause: textCause("cannot fit budget"),
+			setup: func(e *failureEnv) { e.cfg.ModelLimits = fixtureModel + ":10" }},
+		{name: "review_failed/provider fails every attempt", code: "review_failed", in: validIn, cause: textCause("all attempts failed"),
+			setup: func(e *failureEnv) {
+				e.response = testfake.ProviderResponse{Err: errors.New(upstreamCanary + " " + tokenCanary)}
+			}},
+		{name: "review_failed/review invalid after retries", code: "review_failed", in: validIn, cause: textCause("all attempts failed"),
+			setup: func(e *failureEnv) { e.response = testfake.ProviderResponse{Output: replyCanary + " too short"} }},
+		{name: "review_failed/review text over 900000 bytes", code: "review_failed", in: validIn,
+			setup: func(e *failureEnv) { e.response = testfake.ProviderResponse{Output: hugeReview} }},
+		{name: "internal_error/review cannot be set up", code: "internal_error", in: validIn,
+			cause: textCause(upstreamCanary),
+			setup: func(e *failureEnv) { e.providerErr = errors.New("provider setup: " + upstreamCanary) }},
+	}
+
+	for _, tc := range rows {
+		t.Run(tc.name, func(t *testing.T) {
+			// GIVEN a fixture for this row, and one earlier successful review in memory
+			build := func() *failureEnv {
+				e := newFailureEnv(t)
+				if tc.setup != nil {
+					tc.setup(e)
+				}
+				return e
+			}
+			if tc.cause != nil {
+				// The same fixture must really produce the intended cause.
+				pre := build()
+				r, err := newCallReviewer(pre.deps(), tc.in.ProjectID, strconv.Itoa(tc.in.MRIID), "single")
+				if err == nil {
+					_, err = r.ReviewWithoutPosting(context.Background(), "single")
+				}
+				if err == nil || !tc.cause(err) {
+					t.Fatalf("fixture does not produce the intended cause: got %v", err)
+				}
+			}
+			env := build()
+			srv, err := New(env.deps())
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			srv.store.Put(storedReview{ProjectID: "1", MRIID: 1, HeadSHA: "prior", Mode: "single", ReviewText: "prior review"})
+
+			// WHEN the tool handler is called directly
+			wait := tc.ctxWait
+			if wait == 0 {
+				wait = 3 * time.Second
+			}
+			ctx, stop := context.WithTimeout(context.Background(), wait)
+			defer stop()
+			if tc.cancel {
+				cctx, cancel := context.WithCancel(ctx)
+				defer cancel()
+				ctx = cctx
+				go func() {
+					for env.providerCalls() == 0 && ctx.Err() == nil {
+						time.Sleep(5 * time.Millisecond)
+					}
+					cancel()
+				}()
+			}
+			res, _, err := srv.reviewMR(ctx, tc.in)
+
+			// THEN the result is a tool error whose text starts with the row's code
+			if err != nil {
+				t.Fatalf("handler returned a protocol error: %v", err)
+			}
+			if res == nil || !res.IsError {
+				t.Fatalf("result is not a tool error: %+v", res)
+			}
+			text := resultText(res)
+			if !strings.HasPrefix(text, tc.code+": ") {
+				t.Errorf("error text = %q, want prefix %q", text, tc.code+": ")
+			}
+			// AND the text carries no token and no upstream or reply content
+			for _, secret := range []string{tokenCanary, upstreamCanary, diffCanary, replyCanary} {
+				if strings.Contains(text, secret) {
+					t.Errorf("error text leaks %q: %q", secret, text)
+				}
+			}
+			// AND GitLab saw no PostNote and no UpdateNote
+			if n := env.gl.PostNoteCallCount(); n != 0 {
+				t.Errorf("PostNote calls = %d, want 0", n)
+			}
+			if n := env.gl.UpdateNoteCallCount(); n != 0 {
+				t.Errorf("UpdateNote calls = %d, want 0", n)
+			}
+			// AND the store still holds only the earlier review
+			if n := srv.store.Len(); n != 1 {
+				t.Errorf("store holds %d reviews, want 1", n)
+			}
+			// AND the log carries neither the diff nor the model reply
+			logged := env.log.String()
+			for _, secret := range []string{diffCanary, replyCanary} {
+				if strings.Contains(logged, secret) {
+					t.Errorf("log contains %q", secret)
+				}
+			}
+		})
+	}
+}
+
+// TestReviewMR_UnavailableFindingsCarryNoCount covers REQ-03 / S-08 for the
+// single-mode case: a reply without the findings delimiter is a success whose
+// findings are unavailable and carry no count.
+func TestReviewMR_UnavailableFindingsCarryNoCount(t *testing.T) {
+	// GIVEN a single-mode reply with no delimiter line
+	reply, _, _ := strings.Cut(fixtureReply, "MRINSPECT-FINDINGS-JSON")
+	rec := &factoryRecorder{gl: newFixtureGitLab(), reply: reply}
+	deps := newTestDeps()
+	deps.Cfg = fixtureConfig(t)
+	deps.GitLabFor = rec.gitLabFor
+	deps.ProviderFor = rec.providerFor
+	srv, err := New(deps)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	cs := connectServer(t, srv)
+
+	// WHEN review_mr is called, then list_findings with the returned review id
+	res, out := callReviewMR(t, cs, map[string]any{"project_id": fixtureProjectID, "mr_iid": fixtureMRIID})
+
+	// THEN review_mr is not a tool error and findings.available is false
+	if res.IsError {
+		t.Fatalf("review_mr is a tool error: %q", resultText(res))
+	}
+	if out.Findings.Available {
+		t.Errorf("findings.available = true, want false")
+	}
+	// AND the findings JSON has no partial, count or items key
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatalf("marshal structured content: %v", err)
+	}
+	var generic map[string]any
+	if err := json.Unmarshal(raw, &generic); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	findings, ok := generic["findings"].(map[string]any)
+	if !ok {
+		t.Fatalf("findings is not an object in %s", raw)
+	}
+	for _, key := range []string{"partial", "count", "items"} {
+		if _, present := findings[key]; present {
+			t.Errorf("findings has key %q: %v", key, findings)
+		}
+	}
+	// AND list_findings for that review id answers no_structured_data without
+	// total_count and items
+	ctx, cancel := context.WithTimeout(context.Background(), serverWait)
+	defer cancel()
+	lres, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_findings", Arguments: map[string]any{"review_id": out.ReviewID}})
+	if err != nil {
+		t.Fatalf("list_findings: protocol error %v", err)
+	}
+	if lres.IsError {
+		t.Fatalf("list_findings is a tool error: %q", resultText(lres))
+	}
+	lraw, err := json.Marshal(lres.StructuredContent)
+	if err != nil {
+		t.Fatalf("marshal list_findings content: %v", err)
+	}
+	var listed map[string]any
+	if err := json.Unmarshal(lraw, &listed); err != nil {
+		t.Fatalf("decode %s: %v", lraw, err)
+	}
+	if listed["status"] != "no_structured_data" {
+		t.Errorf("list_findings status = %v, want no_structured_data", listed["status"])
+	}
+	for _, key := range []string{"total_count", "items"} {
+		if _, present := listed[key]; present {
+			t.Errorf("list_findings has key %q: %s", key, lraw)
+		}
+	}
+	// T9 adds the multi-mode case here, where every lane's AI call fails.
 }
