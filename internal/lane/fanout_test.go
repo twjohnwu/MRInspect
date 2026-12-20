@@ -114,6 +114,7 @@ func fanoutTestInput(t *testing.T, lanes []Lane, provider ai.Provider, diff stri
 			t.Fatalf("write lane template %q: %v", lanes[i].ID, err)
 		}
 		lanes[i].Template = path
+		lanes[i].root = templateDir
 	}
 	return FanoutInput{
 		Lanes:            lanes,

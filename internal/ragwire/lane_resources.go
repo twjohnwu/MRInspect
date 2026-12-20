@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync"
 
+	"mrinspect/internal/pathconfine"
 	"mrinspect/internal/rag"
 	"mrinspect/internal/rag/chunk"
 	"mrinspect/internal/rag/intake"
@@ -125,7 +126,7 @@ func (l resourceFullLoader) LoadFull(ctx context.Context, setRefs []string) (rag
 			if err := ctx.Err(); err != nil {
 				return rag.FullResult{}, err
 			}
-			content, err := os.ReadFile(path)
+			content, err := readConfined(set.Root, path)
 			if err != nil {
 				result.Degraded = append(result.Degraded, fmt.Sprintf("full resource %q unavailable: %v", path, err))
 				continue
@@ -143,6 +144,10 @@ func fullSetFiles(set resources.Set) ([]string, []string, error) {
 	var directories []string
 	var degraded []string
 	for _, path := range set.Paths {
+		if _, err := pathconfine.Resolve(set.Root, path); err != nil {
+			degraded = append(degraded, fmt.Sprintf("full resource path %q unavailable: %v", path, err))
+			continue
+		}
 		info, err := os.Stat(path)
 		if err != nil {
 			degraded = append(degraded, fmt.Sprintf("full resource path %q unavailable: %v", path, err))
@@ -169,4 +174,13 @@ func fullSetFiles(set resources.Set) ([]string, []string, error) {
 		degraded = append(degraded, fmt.Sprintf("full resource %q skipped: %s", skipped.Path, skipped.Reason))
 	}
 	return append(directFiles, walked.Files...), degraded, nil
+}
+
+// readConfined reads path only when it resolves, through symlinks, inside root.
+func readConfined(root, path string) ([]byte, error) {
+	real, err := pathconfine.Resolve(root, path)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(real)
 }

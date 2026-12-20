@@ -10,7 +10,10 @@ const (
 // Set is one resource-set declaration from resources.yaml, after per-system
 // overlay merge and path resolution (REQ-01).
 type Set struct {
-	Name  string
+	Name string
+	// Root is the repository root Paths were resolved against; full-mode reads
+	// are confined to it.
+	Root  string
 	Tags  []string
 	Mode  string
 	Paths []string

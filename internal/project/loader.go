@@ -2,6 +2,7 @@ package project
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -9,6 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 	"mrinspect/internal/config"
+	"mrinspect/internal/pathconfine"
 )
 
 type Loader struct {
@@ -45,6 +47,10 @@ func (l *Loader) LoadProfile(serviceName, serviceType string) (LoadedProject, er
 		systemName = mapped
 	}
 
+	if systemName == "." || !filepath.IsLocal(systemName) {
+		return LoadedProject{}, fmt.Errorf("LoadProfile: system name %q must be a relative path inside the projects directory", systemName)
+	}
+
 	sys, err := l.loadSystemProject(systemName)
 	if err != nil {
 		return LoadedProject{}, fmt.Errorf("LoadProfile: system project: %w", err)
@@ -78,7 +84,10 @@ func (l *Loader) loadRegistry() (ServiceRegistry, error) {
 }
 
 func (l *Loader) loadSystemProject(systemName string) (SystemProject, error) {
-	path := filepath.Join(l.projectsDir, systemName, "system.yaml")
+	path, err := pathconfine.Resolve(l.projectsDir, filepath.Join(l.projectsDir, systemName, "system.yaml"))
+	if err != nil {
+		return SystemProject{}, err
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return SystemProject{}, err
@@ -104,13 +113,19 @@ func (l *Loader) resolveServiceType(serviceName string, sys SystemProject, envTy
 }
 
 func (l *Loader) loadDocs(systemName, serviceType string) (shared, system []DocFile) {
-	shared = append(shared, l.loadMDFiles(l.sharedDir)...)
-	shared = append(shared, l.loadMDFiles(filepath.Join(l.sharedDir, serviceType))...)
-	system = l.loadMDFiles(filepath.Join(l.projectsDir, systemName))
+	shared = append(shared, l.loadMDFiles(l.sharedDir, l.sharedDir)...)
+	if filepath.IsLocal(serviceType) {
+		shared = append(shared, l.loadMDFiles(l.sharedDir, filepath.Join(l.sharedDir, serviceType))...)
+	} else {
+		slog.Warn("skipped shared docs: service type is not a relative path", "serviceType", serviceType)
+	}
+	system = l.loadMDFiles(l.projectsDir, filepath.Join(l.projectsDir, systemName))
 	return shared, system
 }
 
-func (l *Loader) loadMDFiles(dirPath string) []DocFile {
+// loadMDFiles reads the .md files directly inside dirPath. A file that does
+// not resolve inside root (a symlink pointing elsewhere) is skipped unread.
+func (l *Loader) loadMDFiles(root, dirPath string) []DocFile {
 	entries, err := os.ReadDir(dirPath)
 	if err != nil {
 		return nil
@@ -125,7 +140,12 @@ func (l *Loader) loadMDFiles(dirPath string) []DocFile {
 
 	var docs []DocFile
 	for _, name := range files {
-		data, err := os.ReadFile(filepath.Join(dirPath, name))
+		path, err := pathconfine.Resolve(root, filepath.Join(dirPath, name))
+		if err != nil {
+			slog.Warn("skipped project doc outside configured directory", "directory", root, "file", name)
+			continue
+		}
+		data, err := os.ReadFile(path)
 		if err != nil {
 			continue
 		}

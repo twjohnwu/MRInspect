@@ -204,7 +204,18 @@ func ExecuteLane(ctx context.Context, input ComposeInput, provider ai.Provider, 
 func executeLaneWithOptions(ctx context.Context, input ComposeInput, provider ai.Provider, attempts int, opts ai.GenerateOptions, enrichment *enrich.Executor, log WarningLogger) LaneResult {
 	composed, err := Compose(ctx, input)
 	if err != nil {
-		return failedLane(input.Lane.ID, FailureKindCompose, fmt.Sprintf("compose lane prompt: %v", err))
+		// The compose error can carry file paths and retriever or embedding-provider
+		// text, so the rendered reason is fixed and the detail goes to the log.
+		if log != nil {
+			log.Warnf("lane %s: compose failed: %v", input.Lane.ID, err)
+		}
+		reason := "compose lane prompt failed"
+		// The reviewer detects a strict normative eviction from this fixed phrase
+		// (reviewer/multilane.go), so it stays in the reason; it carries no error text.
+		if strings.Contains(err.Error(), normativeEvictedPhrase) {
+			reason += ": " + normativeEvictedPhrase
+		}
+		return failedLane(input.Lane.ID, FailureKindCompose, reason)
 	}
 
 	var turnProvider ai.TurnProvider
@@ -266,7 +277,9 @@ func executeLaneWithOptions(ctx context.Context, input ComposeInput, provider ai
 	if lastErr == nil {
 		lastErr = errors.New("no generation attempts configured")
 	}
-	failureReason := fmt.Sprintf("parse lane response failed after %d attempts: %v", attempts, lastErr)
+	// Parse errors echo model-controlled text (such as the returned laneId), so the
+	// rendered reason is fixed text as well.
+	failureReason := fmt.Sprintf("parse lane response failed after %d attempts", attempts)
 	if lastFailureKind == FailureKindGenerate {
 		// The rendered reason reaches the review note and the MCP review text, so it
 		// carries no upstream error text (which can echo credentials or request
@@ -275,6 +288,8 @@ func executeLaneWithOptions(ctx context.Context, input ComposeInput, provider ai
 		if log != nil {
 			log.Warnf("lane %s: generation failed after %d attempts: %v", input.Lane.ID, attempts, lastErr)
 		}
+	} else if log != nil {
+		log.Warnf("lane %s: parse failed after %d attempts: %v", input.Lane.ID, attempts, lastErr)
 	}
 	return failedLane(input.Lane.ID, lastFailureKind, failureReason)
 }
@@ -536,3 +551,7 @@ func buildRetryPrompt(original, previousOutput string, previousErr error) string
 func failedLane(laneID string, kind FailureKind, reason string) LaneResult {
 	return LaneResult{LaneID: laneID, Failure: &LaneFailure{LaneID: laneID, Kind: kind, Reason: reason}}
 }
+
+// normativeEvictedPhrase is the part of the prompt-budget error that the
+// reviewer matches on to fail the whole review under the strict policy.
+const normativeEvictedPhrase = "normative section evicted"

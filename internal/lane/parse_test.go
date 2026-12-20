@@ -492,12 +492,10 @@ func TestParse_RejectsLaneIDMismatch(t *testing.T) {
 		if got.Failure.Kind != FailureKindParse {
 			t.Errorf("failure Kind = %q, want %q", got.Failure.Kind, FailureKindParse)
 		}
-		reason := strings.ToLower(got.Failure.Reason)
-		if !strings.Contains(reason, "laneid") {
-			t.Errorf("failure Reason = %q, want it to name the laneId mismatch", got.Failure.Reason)
-		}
-		if !strings.Contains(got.Failure.Reason, declaredLaneID) || !strings.Contains(got.Failure.Reason, modelLaneID) {
-			t.Errorf("failure Reason = %q, want declared laneId %q and model laneId %q", got.Failure.Reason, declaredLaneID, modelLaneID)
+		// The rendered reason is fixed text; the laneId detail goes to the log
+		// (TestExecuteLane_RenderedReasonsAreFixedText).
+		if want := "parse lane response failed after 1 attempts"; got.Failure.Reason != want {
+			t.Errorf("failure Reason = %q, want %q", got.Failure.Reason, want)
 		}
 	})
 

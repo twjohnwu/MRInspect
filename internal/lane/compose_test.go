@@ -41,6 +41,7 @@ func composeTestInput(t *testing.T, lane Lane, terms []string, registry resource
 		t.Fatalf("write lane template: %v", err)
 	}
 	lane.Template = templatePath
+	lane.root = filepath.Dir(templatePath)
 	return ComposeInput{
 		Lane:             lane,
 		Terms:            terms,
@@ -583,6 +584,7 @@ func TestCompose_BudgetCountsFullPromptOverhead(t *testing.T) {
 	input := resourceFreeInput
 	input.Lane = declaration
 	input.Lane.Template = resourceFreeInput.Lane.Template
+	input.Lane.root = resourceFreeInput.Lane.root
 	input.Retriever = &testfake.FakeRetriever{DefaultResponse: testfake.RetrieverResponse{
 		Result: rag.Result{Chunks: []rag.Chunk{retrieved}},
 	}}

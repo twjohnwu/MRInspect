@@ -435,3 +435,46 @@ sets:
 		t.Errorf("unfiltered filters: want empty/nil slices, got Include=%v Exclude=%v", reg.Sets[1].Include, reg.Sets[1].Exclude)
 	}
 }
+
+// TestLoad_RejectsSymlinkEscapingRoot verifies that a declared path which is
+// a symlink leaving the repository root is rejected, while a symlink that
+// stays inside the root is accepted.
+func TestLoad_RejectsSymlinkEscapingRoot(t *testing.T) {
+	tmp := t.TempDir()
+	repoRoot := filepath.Join(tmp, "repo")
+	outside := filepath.Join(tmp, "outside")
+	for _, dir := range []string{filepath.Join(repoRoot, "docs"), outside} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.md"), []byte("SENTINEL"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(repoRoot, "escape")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(repoRoot, "docs"), filepath.Join(repoRoot, "alias")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	writeYAML(t, canonicalPath(repoRoot), `
+sets:
+  - name: linked
+    mode: full
+    paths:
+      - escape
+      - alias
+`)
+
+	reg, err := Load(repoRoot, "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	wantAccepted := filepath.Join(repoRoot, "alias")
+	if !sameStrings(reg.Sets[0].Paths, []string{wantAccepted}) {
+		t.Errorf("Paths: want only [%s], got %v", wantAccepted, reg.Sets[0].Paths)
+	}
+	if len(reg.RejectedPaths) != 1 || reg.RejectedPaths[0].Path != "escape" {
+		t.Errorf("RejectedPaths: want only escape, got %+v", reg.RejectedPaths)
+	}
+}

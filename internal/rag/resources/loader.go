@@ -1,12 +1,14 @@
 package resources
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v3"
+	"mrinspect/internal/pathconfine"
 )
 
 type fileRegistry struct {
@@ -171,6 +173,7 @@ func resolveSets(repoRoot string, declarations []fileSet) Registry {
 	for _, declaration := range declarations {
 		set := Set{
 			Name:    declaration.Name,
+			Root:    repoRoot,
 			Tags:    declaration.Tags,
 			Mode:    declaration.Mode,
 			Include: declaration.Include,
@@ -199,6 +202,9 @@ func resolvePath(repoRoot, declaredPath string) (string, string) {
 	resolved := filepath.Join(repoRoot, filepath.Clean(declaredPath))
 	relative, err := filepath.Rel(repoRoot, resolved)
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return "", "path escapes repository root"
+	}
+	if _, err := pathconfine.Resolve(repoRoot, resolved); errors.Is(err, pathconfine.ErrEscapesRoot) {
 		return "", "path escapes repository root"
 	}
 	return resolved, ""

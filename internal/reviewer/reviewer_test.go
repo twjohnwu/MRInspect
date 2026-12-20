@@ -311,7 +311,7 @@ func TestRun_NormativeEvictionFailIsNotSwallowed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load resources fixture: %v", err)
 	}
-	const policyError = "prompt composition rejected: normative section evicted"
+	const policyError = "compose lane prompt failed: normative section evicted"
 
 	for _, policy := range []string{"fail", "warn"} {
 		t.Run(policy, func(t *testing.T) {

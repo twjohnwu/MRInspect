@@ -1,0 +1,45 @@
+// Package pathconfine keeps local file reads inside a configured root.
+// Configuration files (system names, lane templates, resource paths) can come
+// from an untrusted checkout, so every such read resolves symlinks and checks
+// containment before opening the file.
+package pathconfine
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+)
+
+// ErrEscapesRoot reports a candidate that resolves outside its root.
+var ErrEscapesRoot = errors.New("path escapes its configured root")
+
+// Resolve returns the symlink-resolved path of candidate only when it lies
+// inside root once both are resolved. Relative paths are taken as written
+// (relative to the working directory), so callers join root themselves.
+// Callers read the returned path, never the original candidate. A candidate
+// that does not exist yields an error wrapping the filesystem error, so
+// os.IsNotExist-style checks keep working.
+func Resolve(root, candidate string) (string, error) {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve root %q: %w", root, err)
+	}
+	realRoot, err = filepath.Abs(realRoot)
+	if err != nil {
+		return "", fmt.Errorf("resolve root %q: %w", root, err)
+	}
+	realCandidate, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", fmt.Errorf("resolve path %q: %w", candidate, err)
+	}
+	realCandidate, err = filepath.Abs(realCandidate)
+	if err != nil {
+		return "", fmt.Errorf("resolve path %q: %w", candidate, err)
+	}
+	rel, err := filepath.Rel(realRoot, realCandidate)
+	if err != nil || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%w: %q", ErrEscapesRoot, candidate)
+	}
+	return realCandidate, nil
+}

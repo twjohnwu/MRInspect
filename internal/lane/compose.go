@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"mrinspect/internal/gitlab"
+	"mrinspect/internal/pathconfine"
 	"mrinspect/internal/project"
 	"mrinspect/internal/prompt"
 	"mrinspect/internal/rag"
@@ -53,7 +55,11 @@ type ComposeResult struct {
 
 // Compose builds the prompt for one review lane.
 func Compose(ctx context.Context, input ComposeInput) (ComposeResult, error) {
-	preamble, err := os.ReadFile(input.Lane.Template)
+	templatePath, err := resolveTemplatePath(input.Lane)
+	if err != nil {
+		return ComposeResult{}, fmt.Errorf("Compose: read lane template %q: %w", input.Lane.Template, err)
+	}
+	preamble, err := os.ReadFile(templatePath)
 	if err != nil {
 		return ComposeResult{}, fmt.Errorf("Compose: read lane template %q: %w", input.Lane.Template, err)
 	}
@@ -350,4 +356,19 @@ func collectResources(ctx context.Context, input ComposeInput, sets []resources.
 	}
 
 	return chunks, fullSetRefs, degraded, nil
+}
+
+// resolveTemplatePath confines the lane template to the root recorded when the
+// lane was loaded (the working directory for lanes built by hand), following
+// symlinks.
+func resolveTemplatePath(declaration Lane) (string, error) {
+	root := declaration.root
+	if root == "" {
+		root = "."
+	}
+	template := declaration.Template
+	if !filepath.IsAbs(template) {
+		template = filepath.Join(root, template)
+	}
+	return pathconfine.Resolve(root, template)
 }

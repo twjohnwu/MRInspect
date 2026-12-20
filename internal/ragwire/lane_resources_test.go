@@ -3,11 +3,14 @@ package ragwire
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 
 	"mrinspect/internal/rag"
+	"mrinspect/internal/rag/resources"
 )
 
 func TestResolvingRetriever_MemoizesStoreResolution(t *testing.T) {
@@ -67,5 +70,49 @@ func TestResolvingRetriever_CleansTempOnClose(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("resolved temp file still exists after Close; Stat error = %v", err)
+	}
+}
+
+func TestResourceFullLoader_ConfinesReadsToSetRoot(t *testing.T) {
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "repo")
+	outside := filepath.Join(tmp, "outside.md")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range map[string]string{
+		outside:                          "SENTINEL-OUTSIDE-RESOURCE",
+		filepath.Join(root, "inside.md"): "inside content",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "escape.md")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(root, "inside.md"), filepath.Join(root, "alias.md")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+
+	loader := resourceFullLoader{sets: []resources.Set{{
+		Name: "linked", Mode: resources.ModeFull, Root: root,
+		Paths: []string{
+			filepath.Join(root, "escape.md"),
+			filepath.Join(root, "alias.md"),
+			outside,
+		},
+	}}}
+	result, err := loader.LoadFull(context.Background(), []string{"linked"})
+	if err != nil {
+		t.Fatalf("LoadFull: %v", err)
+	}
+	if len(result.Docs) != 1 || string(result.Docs[0].Bytes) != "inside content" {
+		t.Errorf("want only the inside-root symlink loaded, got %d docs", len(result.Docs))
+	}
+	for _, doc := range result.Docs {
+		if strings.Contains(string(doc.Bytes), "SENTINEL") {
+			t.Errorf("outside content leaked via %q", doc.Source)
+		}
 	}
 }

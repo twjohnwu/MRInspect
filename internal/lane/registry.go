@@ -49,6 +49,10 @@ type Lane struct {
 	Resources Resources
 	TopK      int
 	Model     string
+
+	// root is the repository root the lane was loaded from; Compose confines
+	// the template to it.
+	root string
 }
 
 // Registry is the ordered result of loading canonical and per-system lanes.
@@ -64,6 +68,10 @@ func Load(repoRoot, system string) (Registry, error) {
 	root, err := filepath.Abs(repoRoot)
 	if err != nil {
 		return Registry{}, fmt.Errorf("Load: resolve repo root: %w", err)
+	}
+
+	if system != "" && (system == "." || !filepath.IsLocal(system)) {
+		return Registry{}, fmt.Errorf("Load: system name %q must be a relative path inside the projects directory", system)
 	}
 
 	canonical, found, err := loadFile(filepath.Join(root, "projects", "lanes.yaml"))
@@ -85,7 +93,31 @@ func Load(repoRoot, system string) (Registry, error) {
 		}
 	}
 
+	for i := range lanes {
+		if err := checkTemplate(root, lanes[i]); err != nil {
+			return Registry{}, fmt.Errorf("Load: %w", err)
+		}
+		lanes[i].root = root
+	}
+
 	return Registry{Lanes: lanes}, nil
+}
+
+// checkTemplate rejects a template path that leaves root lexically; symlinks
+// are checked when the template is read.
+func checkTemplate(root string, declaration Lane) error {
+	template := declaration.Template
+	if filepath.IsAbs(template) {
+		rel, err := filepath.Rel(root, template)
+		if err != nil || !filepath.IsLocal(rel) {
+			return fmt.Errorf("lane id %q template %q is outside the repository root", declaration.ID, template)
+		}
+		return nil
+	}
+	if !filepath.IsLocal(template) {
+		return fmt.Errorf("lane id %q template %q must stay inside the repository root", declaration.ID, template)
+	}
+	return nil
 }
 
 func loadFile(path string) ([]Lane, bool, error) {
