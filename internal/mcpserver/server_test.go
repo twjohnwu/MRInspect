@@ -142,7 +142,10 @@ func TestServer_ListsThreeReadOnlyTools(t *testing.T) {
 // TestServer_HandlerPanicReturnsInternalError checks that a panicking tool
 // handler yields an internal_error tool error and the session keeps answering.
 func TestServer_HandlerPanicReturnsInternalError(t *testing.T) {
-	srv, err := New(newTestDeps())
+	logs := &syncBuffer{}
+	deps := newTestDeps()
+	deps.LogWriter = logs
+	srv, err := New(deps)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -168,6 +171,25 @@ func TestServer_HandlerPanicReturnsInternalError(t *testing.T) {
 	}
 	if text := resultText(res); !strings.HasPrefix(text, "internal_error") {
 		t.Errorf("panicking call: text want prefix internal_error, got %q", text)
+	}
+	// the panic is logged on one Error line with the value and a stack trace
+	// that names the panicking function
+	var panicLines int
+	for _, line := range strings.Split(logs.String(), "\n") {
+		var rec map[string]any
+		if json.Unmarshal([]byte(line), &rec) != nil || rec["msg"] != "tool handler panicked" {
+			continue
+		}
+		panicLines++
+		if rec["level"] != "ERROR" || rec["panic"] != "probe boom" {
+			t.Errorf("panic log level/panic = %v/%v, want ERROR/probe boom", rec["level"], rec["panic"])
+		}
+		if stack, _ := rec["stack"].(string); !strings.Contains(stack, "TestServer_HandlerPanicReturnsInternalError") {
+			t.Errorf("panic log stack = %q, want a non-empty trace naming the probe function", rec["stack"])
+		}
+	}
+	if panicLines != 1 {
+		t.Errorf("panic log lines = %d, want 1; log:\n%s", panicLines, logs.String())
 	}
 
 	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "probe", Arguments: map[string]any{}})

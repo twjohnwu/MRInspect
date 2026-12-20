@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -40,6 +41,10 @@ type Server struct {
 
 	permit chan struct{} // capacity 1: held by the one review_mr running
 	queued atomic.Int32  // review_mr calls waiting for permit
+
+	// beforeStore, when set, runs in review_mr after the review finished and
+	// before the result is stored. Test hook; nil in production.
+	beforeStore func(reviewCtx context.Context)
 }
 
 // New builds the server and registers the three tools.
@@ -114,11 +119,11 @@ func registerTool[In, Out any](s *Server, tool *mcp.Tool, h handlerFunc[In, Out]
 
 // guarded runs h and turns a panic into an internal_error tool error: the SDK
 // does not recover handler panics, so one would end the whole process. The log
-// line carries the panic value only, no request data.
+// line carries the panic value and the stack trace, no request data.
 func guarded[In, Out any](ctx context.Context, log *logger.Logger, in In, h handlerFunc[In, Out]) (res *mcp.CallToolResult, out Out, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Error("tool handler panicked", "panic", fmt.Sprint(r))
+			log.Error("tool handler panicked", "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
 			var zero Out
 			res, out, err = toolError(codeInternalError, "the tool failed unexpectedly"), zero, nil
 		}

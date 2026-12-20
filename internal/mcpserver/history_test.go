@@ -182,7 +182,7 @@ func TestReviewHistory_ListsBotReviewNotes(t *testing.T) {
 
 	entries := historyEntries(t, env.callHistoryMR(t))
 
-	// S-16 THEN: only the eight bot review notes, newest note ID first.
+	// S-16 THEN: only the seven bot review notes, newest note ID first.
 	var gotIDs []float64
 	for _, e := range entries {
 		id, _ := e["note_id"].(float64)

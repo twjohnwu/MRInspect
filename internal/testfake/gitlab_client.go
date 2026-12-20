@@ -153,6 +153,7 @@ type FakeGitLabClient struct {
 	currentUser       gitlab.Author
 	currentUserErr    error
 	boundedErr        error
+	boundedLimit      int64
 	healthCheckIndex  int
 	mergeRequestIndex int
 	mrChangesIndex    int
@@ -198,14 +199,23 @@ func (f *FakeGitLabClient) SetListNotesBoundedError(err error) {
 
 // ListNotesBounded returns the configured bounded error, otherwise it behaves
 // like ListNotes and shares its response queue.
-func (f *FakeGitLabClient) ListNotesBounded(ctx context.Context, projectID, mrIID string, _ int64) ([]gitlab.Note, error) {
+func (f *FakeGitLabClient) ListNotesBounded(ctx context.Context, projectID, mrIID string, limit int64) ([]gitlab.Note, error) {
 	f.mu.Lock()
 	err := f.boundedErr
+	f.boundedLimit = limit
 	f.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
 	return f.ListNotes(ctx, projectID, mrIID)
+}
+
+// ListNotesBoundedLastLimit returns the byte limit argument of the most recent
+// ListNotesBounded call, or 0 when it was never called.
+func (f *FakeGitLabClient) ListNotesBoundedLastLimit() int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.boundedLimit
 }
 
 // HealthCheck records its context and returns the next programmed response.

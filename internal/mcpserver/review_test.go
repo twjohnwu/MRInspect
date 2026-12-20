@@ -486,12 +486,45 @@ func textCause(want string) func(error) bool {
 	return func(err error) bool { return strings.Contains(err.Error(), want) }
 }
 
+// reviewTextOfLen returns a valid review reply of exactly n bytes.
+func reviewTextOfLen(n int) string {
+	head := "## Code Review\n## Findings\n## Verdict\n" + replyCanary + "\n"
+	return head + strings.Repeat("x", n-len(head))
+}
+
+// TestReviewMR_ReviewTextAtTheSizeLimitSucceeds is the boundary of the
+// 900000-byte limit: a review of exactly that size is returned and stored.
+// The over-limit side (900001 bytes) is a row of the failure table above.
+func TestReviewMR_ReviewTextAtTheSizeLimitSucceeds(t *testing.T) {
+	env := newFailureEnv(t)
+	env.timeout = 30 * time.Second // the 900000-byte path is slow under -race
+	env.response = testfake.ProviderResponse{Output: reviewTextOfLen(maxReviewTextBytes)}
+	srv, err := New(env.deps())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+
+	res, out, err := srv.reviewMR(ctx, reviewMRInput{ProjectID: fixtureProjectID, MRIID: fixtureMRIID})
+
+	if err != nil || res != nil {
+		t.Fatalf("err=%v result=%v, want a success", err, res)
+	}
+	if len(out.ReviewText) != maxReviewTextBytes {
+		t.Errorf("review text = %d bytes, want %d", len(out.ReviewText), maxReviewTextBytes)
+	}
+	if n := srv.store.Len(); n != 1 {
+		t.Errorf("store holds %d reviews, want 1", n)
+	}
+}
+
 // TestReviewMR_FailuresReturnCodesAndNeverPost covers REQ-03 / S-07: every
 // failure row of the spec's review_mr error table returns its code, writes
 // nothing to GitLab, leaves the store as it was and leaks no upstream text.
 func TestReviewMR_FailuresReturnCodesAndNeverPost(t *testing.T) {
 	validIn := reviewMRInput{ProjectID: fixtureProjectID, MRIID: fixtureMRIID}
-	hugeReview := "## Code Review\n## Findings\n## Verdict\n" + replyCanary + "\n" + strings.Repeat("x", 950000)
+	hugeReview := reviewTextOfLen(maxReviewTextBytes + 1)
 	var badJSON struct{}
 	jsonErr := json.Unmarshal([]byte("{"), &badJSON)
 
@@ -585,10 +618,10 @@ func TestReviewMR_FailuresReturnCodesAndNeverPost(t *testing.T) {
 			}},
 		{name: "review_failed/review invalid after retries", code: "review_failed", in: validIn, cause: textCause("all attempts failed"),
 			setup: func(e *failureEnv) { e.response = testfake.ProviderResponse{Output: replyCanary + " too short"} }},
-		{name: "review_failed/review text over 900000 bytes", code: "review_failed", in: validIn,
+		{name: "review_failed/review text of 900001 bytes", code: "review_failed", in: validIn,
 			ctxWait: time.Minute,
 			setup: func(e *failureEnv) {
-				e.timeout = 30 * time.Second // the 950000-byte path is slow under -race
+				e.timeout = 30 * time.Second // the 900001-byte path is slow under -race
 				e.response = testfake.ProviderResponse{Output: hugeReview}
 			}},
 		{name: "internal_error/review cannot be set up", code: "internal_error", in: validIn,
@@ -672,9 +705,9 @@ func TestReviewMR_FailuresReturnCodesAndNeverPost(t *testing.T) {
 			if n := srv.store.Len(); n != 1 {
 				t.Errorf("store holds %d reviews, want 1", n)
 			}
-			// AND the log carries neither the diff nor the model reply
+			// AND the log carries no diff, model reply, token or upstream text
 			logged := env.log.String()
-			for _, secret := range []string{diffCanary, replyCanary} {
+			for _, secret := range []string{diffCanary, replyCanary, tokenCanary, upstreamCanary} {
 				if strings.Contains(logged, secret) {
 					t.Errorf("log contains %q", secret)
 				}
@@ -1129,8 +1162,8 @@ func TestServer_LogStatisticsAreScopedPerCall(t *testing.T) {
 	}
 	hctx, hcancel := context.WithTimeout(context.Background(), serverWait)
 	defer hcancel()
-	// review_history is not implemented until T11: its result is not asserted,
-	// only that it ran between the two reviews.
+	// review_history's result is not asserted, only that it ran between the two
+	// reviews.
 	if _, err := cs.CallTool(hctx, &mcp.CallToolParams{Name: "review_history",
 		Arguments: map[string]any{"project_id": fixtureProjectID, "mr_iid": fixtureMRIID}}); err != nil {
 		t.Fatalf("review_history: protocol error %v", err)

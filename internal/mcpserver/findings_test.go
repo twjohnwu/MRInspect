@@ -532,3 +532,59 @@ func TestListFindings_SourceAndFilters(t *testing.T) {
 		}
 	})
 }
+
+// TestNoteReads_PassTheNoteByteLimit checks that list_findings and
+// review_history hand Deps.NoteByteLimit to the bounded note read, and the
+// 64 MiB production value when it is zero (REQ-05).
+func TestNoteReads_PassTheNoteByteLimit(t *testing.T) {
+	notes := []gitlab.Note{botNote(21, findingsBotID, threeFindings())}
+	cases := []struct {
+		name  string
+		limit int64
+		want  int64
+	}{
+		{"configured limit", 12345, 12345},
+		{"zero means 64 MiB", 0, 64 << 20},
+	}
+	for _, c := range cases {
+		for _, tool := range []string{"list_findings", "review_history"} {
+			t.Run(c.name+"/"+tool, func(t *testing.T) {
+				env := newFindingsEnv(t, Config{BotUserIDs: []int{findingsBotID}}, notes)
+				env.srv.deps.NoteByteLimit = c.limit
+				args := map[string]any{"project_id": findingsProjectID, "mr_iid": findingsMRIID}
+				ctx, cancel := context.WithTimeout(context.Background(), serverWait)
+				defer cancel()
+				res, err := env.cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+				if err != nil || res.IsError {
+					t.Fatalf("%s: err=%v result=%q", tool, err, resultText(res))
+				}
+				if got := env.gl.ListNotesBoundedLastLimit(); got != c.want {
+					t.Errorf("ListNotesBounded limit = %d, want %d", got, c.want)
+				}
+			})
+		}
+	}
+}
+
+// TestListFindings_NoteSourceStripsControlCharacters checks that control
+// characters in a note's findings are removed from the output, while \n and \t
+// stay.
+func TestListFindings_NoteSourceStripsControlCharacters(t *testing.T) {
+	f := mergedFinding("a\x1b[31mred\x00title", "high", "a.go", 3)
+	f.Rationale = "line1\nline2\tcol\r\x1b[0m end\x00"
+	env := newFindingsEnv(t, Config{BotUserIDs: []int{findingsBotID}}, []gitlab.Note{botNote(21, findingsBotID, []lane.MergedFinding{f})})
+
+	out := okOutput(t, env.callMR(t, nil))
+
+	items, _ := out["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("items = %v, want 1 item", out["items"])
+	}
+	item, _ := items[0].(map[string]any)
+	if got, want := item["title"], "a[31mredtitle"; got != want {
+		t.Errorf("title = %q, want %q", got, want)
+	}
+	if got, want := item["rationale"], "line1\nline2\tcol[0m end"; got != want {
+		t.Errorf("rationale = %q, want %q", got, want)
+	}
+}

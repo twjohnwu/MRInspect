@@ -8,6 +8,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"mrinspect/internal/gitlab"
 	"mrinspect/internal/logger"
 	"mrinspect/internal/reviewer"
 )
@@ -33,26 +34,39 @@ const maxReviewTextBytes = 900000
 // reviewMR serves review_mr (REQ-03): it reviews one MR without writing to
 // GitLab and keeps the result in the review store.
 func (s *Server) reviewMR(ctx context.Context, in reviewMRInput) (*mcp.CallToolResult, reviewMROutput, error) {
+	started := time.Now()
+	// A panic unwinds past every return, so the log then reports internal_error.
+	result := codeInternalError
+	var callLog *logger.Logger // nil until a reviewer is being built
+	// Every call writes one completion log, whatever the outcome (REQ-03).
+	defer func() {
+		s.logCompletion(callLog, in, result, time.Since(started))
+	}()
+	fail := func(code, msg string) (*mcp.CallToolResult, reviewMROutput, error) {
+		result = code
+		return failure[reviewMROutput](code, msg)
+	}
+
 	mode, msg := checkReviewMRInput(in)
 	if msg != "" {
-		return failure[reviewMROutput](codeInvalidArgument, msg)
+		return fail(codeInvalidArgument, msg)
 	}
 	if !s.checkAllowed(in.ProjectID) {
-		return failure[reviewMROutput](codeProjectNotAllowed, msgProjectNotAllowed)
+		return fail(codeProjectNotAllowed, msgProjectNotAllowed)
 	}
 	if mode == modeMulti && !isStartupProject(s.deps, in.ProjectID) {
-		return failure[reviewMROutput](codeInvalidArgument, msgMultiStartupOnly)
+		return fail(codeInvalidArgument, msgMultiStartupOnly)
 	}
 	release, code, msg := s.acquirePermit(ctx)
 	if release == nil {
-		return failure[reviewMROutput](code, msg)
+		return fail(code, msg)
 	}
 	defer release()
-	callLog := newCallLogger(s.deps, forceMCPSettings(s.deps.Cfg, mode))
+	callLog = newCallLogger(s.deps, forceMCPSettings(s.deps.Cfg, mode))
 	r, err := newCallReviewerWithLogger(s.deps, in.ProjectID, strconv.Itoa(in.MRIID), mode, callLog)
 	if err != nil {
-		s.log.Error("review_mr failed", "code", codeInternalError, "stage", "setup", "error", err.Error())
-		return failure[reviewMROutput](codeInternalError, "the review could not be set up")
+		s.logFailure(in, mode, codeInternalError, "setup", nil)
+		return fail(codeInternalError, "the review could not be set up")
 	}
 	timeout := s.deps.ReviewTimeout
 	if timeout <= 0 {
@@ -60,34 +74,35 @@ func (s *Server) reviewMR(ctx context.Context, in reviewMRInput) (*mcp.CallToolR
 	}
 	reviewCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	started := time.Now()
 	outcome, err := r.ReviewWithoutPosting(reviewCtx, mode)
-	result := codeOK
-	defer func() {
-		s.logCompletion(callLog, in, mode, result, time.Since(started))
-	}()
 
 	// A finished call wins over whatever the review returned, even a success.
 	if code, msg, done := contextFailure(ctx, reviewCtx); done {
-		result = code
-		s.log.Error("review_mr failed", "code", code, "stage", stageOf(err))
-		return failure[reviewMROutput](code, msg)
+		s.logFailure(in, mode, code, stageOf(err), err)
+		return fail(code, msg)
 	}
 	if err != nil {
 		code, msg := classify(err)
-		result = code
-		s.log.Error("review_mr failed", "code", code, "stage", stageOf(err), "error", err.Error())
-		return failure[reviewMROutput](code, msg)
+		s.logFailure(in, mode, code, stageOf(err), err)
+		return fail(code, msg)
 	}
 	if len(outcome.ReviewText) > maxReviewTextBytes {
-		result = codeReviewFailed
-		s.log.Error("review_mr failed", "code", codeReviewFailed, "stage", "result", "bytes", len(outcome.ReviewText))
-		return failure[reviewMROutput](codeReviewFailed, msgReviewTooLarge)
+		s.logFailure(in, mode, codeReviewFailed, "result", nil)
+		return fail(codeReviewFailed, msgReviewTooLarge)
+	}
+	if s.beforeStore != nil {
+		s.beforeStore(reviewCtx)
+	}
+	// The call may have ended since the check above; it then leaves no data.
+	if code, msg, done := contextFailure(ctx, reviewCtx); done {
+		s.logFailure(in, mode, code, "result", nil)
+		return fail(code, msg)
 	}
 	id := s.store.Put(storedReview{
 		ProjectID: in.ProjectID, MRIID: in.MRIID, HeadSHA: outcome.HeadSHA,
 		Mode: mode, ReviewText: outcome.ReviewText, Findings: outcome.Findings,
 	})
+	result = codeOK
 	return nil, reviewMROutput{
 		ReviewID: id, ProjectID: in.ProjectID, MRIID: in.MRIID, HeadSHA: outcome.HeadSHA,
 		Mode: mode, ReviewText: outcome.ReviewText, Findings: findingsSummary(outcome.Findings),
@@ -98,12 +113,46 @@ func (s *Server) reviewMR(ctx context.Context, in reviewMRInput) (*mcp.CallToolR
 const codeOK = "ok"
 
 // logCompletion writes the per-call completion log (REQ-03 / S-21): the call's
-// own step and API-call counts, never the diff, the reply or a token.
-func (s *Server) logCompletion(callLog *logger.Logger, in reviewMRInput, mode, result string, took time.Duration) {
-	m := callLog.MetricsSnapshot()
-	s.log.Info("review_mr finished",
-		"project_id", in.ProjectID, "mr_iid", in.MRIID, "mode", mode, "result", result,
-		"steps", len(m.Steps), "apiCalls", len(m.APICalls), "durationMs", took.Milliseconds())
+// own step and API-call counts (zero when no reviewer ran, callLog nil), never
+// the diff, the reply or a token. project_id and mr_iid are logged only when
+// they passed format validation, and mode only when it is one of the three
+// valid modes (an empty mode is logged as the default); free text from the
+// caller never reaches the log.
+func (s *Server) logCompletion(callLog *logger.Logger, in reviewMRInput, result string, took time.Duration) {
+	var steps, apiCalls int
+	if callLog != nil {
+		m := callLog.MetricsSnapshot()
+		steps, apiCalls = len(m.Steps), len(m.APICalls)
+	}
+	attrs := append(s.callAttrs(in, effectiveMode(in.Mode)),
+		"result", result, "steps", steps, "apiCalls", apiCalls, "durationMs", took.Milliseconds())
+	s.log.Info("review_mr finished", attrs...)
+}
+
+// callAttrs returns the log attributes that identify a call: project_id and
+// mr_iid when they pass the format check, mode when it is not empty.
+func (s *Server) callAttrs(in reviewMRInput, mode string) []any {
+	var attrs []any
+	if checkMRRef(in.ProjectID, in.MRIID) == "" {
+		attrs = append(attrs, "project_id", in.ProjectID, "mr_iid", in.MRIID)
+	}
+	if mode != "" {
+		attrs = append(attrs, "mode", mode)
+	}
+	return attrs
+}
+
+// logFailure writes the Error log of a failed review. It carries the project,
+// MR, mode, classified code, review stage and, for a GitLab status error, the
+// HTTP status number; never err's text, which can embed an upstream response
+// body, a URL or a token.
+func (s *Server) logFailure(in reviewMRInput, mode, code, stage string, err error) {
+	attrs := append(s.callAttrs(in, mode), "code", code, "stage", stage)
+	var se gitlab.StatusError
+	if errors.As(err, &se) {
+		attrs = append(attrs, "status", se.Status)
+	}
+	s.log.Error("review_mr failed", attrs...)
 }
 
 // stageOf names the review stage a failure came from, for the log.
@@ -122,15 +171,22 @@ func checkReviewMRInput(in reviewMRInput) (mode, msg string) {
 	if msg := checkMRRef(in.ProjectID, in.MRIID); msg != "" {
 		return "", msg
 	}
-	mode = in.Mode
-	switch mode {
-	case "":
-		mode = modeSingle
-	case modeSingle, modeReflect, modeMulti:
-	default:
+	if mode = effectiveMode(in.Mode); mode == "" {
 		return "", "mode must be single, reflect or multi"
 	}
 	return mode, ""
+}
+
+// effectiveMode returns the mode a call runs in: the given mode, or modeSingle
+// when none was given. It returns "" for a mode that is not valid.
+func effectiveMode(given string) string {
+	switch given {
+	case "":
+		return modeSingle
+	case modeSingle, modeReflect, modeMulti:
+		return given
+	}
+	return ""
 }
 
 // findingsSummary builds the findings part of the output: partial, count and
