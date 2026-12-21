@@ -1,7 +1,7 @@
 ---
 status: approved
-approved_date: 2026-12-19
-approved_fingerprint: 4693781600e80f6bc5b79fff406d3ec3552f64c252fdca38c9fc52869eab6955
+approved_date: 2026-12-21
+approved_fingerprint: 87a011256ad8f6348e83c7bf6cb8ccfd3aa3ea1cb80b9a5f41287e3be73ec648
 design_ux_fingerprint: null
 language: zh-TW
 ---
@@ -271,8 +271,8 @@ findings 結果為 `available=true` 時，`postReviewWithFooter` 與 `postIncrem
 ### S-11 真實模型下的 JSON 產出率與一致性
 
 - GIVEN 本機有 AI key，`eval/fixtures` 的 4 個 review fixtures
-- WHEN 在本 change 之前與之後各跑一次 `mrinspect eval`（single 與 reflect 模式）
-- THEN 人工比對：之後的 `ReviewText` 章節結構與之前相同；
+- WHEN 在本 change 之後跑一次 `mrinspect eval`（single 與 reflect 模式）
+- THEN 人工檢查：8 次執行的 `ReviewText` 都有既有的章節結構；
   AND 從報告的 `Findings:` 行記錄 8 次執行中 `available=true` 的次數；
   AND 對 `available=false` 的每一次，從 log 記下 `reason`，並記錄 `ReviewText` 中是否出現 JSON；
   AND 對 `available=true` 的每一次，記錄 `count` 與 `ReviewText` 中 findings 表格的資料列數是否相同

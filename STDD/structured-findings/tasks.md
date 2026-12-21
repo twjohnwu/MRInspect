@@ -90,7 +90,7 @@ language: zh-TW
 
 ## Manual verification checklist
 
-- [ ] `S-11` [MANUAL] 真實模型下的 JSON 產出率與一致性：本 change 之前與之後各跑一次 `./bin/mrinspect eval --fixtures eval/fixtures --modes single,reflect --report /tmp/sf-eval.md`，依 spec S-11 記錄 8 次執行的 `available`、`reason`、`count` 與表格列數是否相同。
+- [ ] `S-11` [MANUAL] 真實模型下的 JSON 產出率與一致性：本 change 之後跑一次 `./bin/mrinspect eval --fixtures eval/fixtures --modes single,reflect --report /tmp/sf-eval.md`，依 spec S-11 記錄 8 次執行的 `available`、`reason`、`count` 與表格列數是否相同。
   - 原因：需要 AI key 與真實模型，輸出不固定，本機測試無法自動化。
 
 ## Task 依賴

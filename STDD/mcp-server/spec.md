@@ -1,7 +1,7 @@
 ---
 status: approved
-approved_date: 2026-12-19
-approved_fingerprint: 307f824dcbadaa455f4d6f3c2749d8858a14c17bf6d4f037e4bdd3cbde3a498a
+approved_date: 2026-12-21
+approved_fingerprint: 6a58ec0740760bab03c8a79df407c02e0381dae3ff539c8cdb08ad83c193b99d
 design_ux_fingerprint: null
 language: zh-TW
 ---
@@ -39,20 +39,25 @@ graph LR
 - **RAG store 第一次開啟的結果在 process 內只算一次。** 第一次失敗（包括第一次呼叫被取消或逾時）之後，到重啟前 RAG 都不可用。審查照常進行，審查文字的 footer 照既有規則標示降級。
 - **每個專案都套用同一份 service 設定。** `MRI_SERVICE_NAME`、`MRI_SERVICE_TYPE` 是 process 層級的設定，啟動專案以外的專案也會用它。
 - **`review_mr` 一律完整審查。** 不做增量審查，`MRI_INCREMENTAL_REVIEW` 在 `mcp` 子指令下不生效。
-- **multi 模式的 lane 與專案設定讀自 server 的工作目錄與 process 設定。** 與 CI 相同的來源，但 server 的工作目錄不是被審的 checkout。找不到 lane 設定或沒有啟用的 lane 時，改用 single 審查；這時同樣不讀 `IS_SELF_REFLECTION`。
+- **multi 模式的 lane、範本、專案設定與 RAG 資源讀自專案設定資料夾。** 位置由 `PROJECTS_DIR` 決定，預設是 server 工作目錄下的 `projects`。這個資料夾的內容會進 AI prompt，所以在不受信任的 checkout 裡啟動 server 時，要把 `PROJECTS_DIR` 設成自己維護的絕對路徑（見 REQ-09）。找不到資料夾、資料夾不可用、找不到 lane 設定或沒有啟用的 lane 時，改用 single 審查；這時同樣不讀 `IS_SELF_REFLECTION`。
 - **省略 `mode` 時固定用 `single`。** 不讀 `MRI_REVIEW_MODE` 與 `IS_SELF_REFLECTION`。
 - **審查結果只存在記憶體。** server 重啟後 review id 全部失效。
 - **回傳內容是不受信任的資料。** 審查文字與 findings 是模型輸出，會受被審 diff 影響；note 內容來自 GitLab。server 不判斷內容真假。呼叫端不得把這些內容當成指示執行。
 - **bot 作者名下的 note 內容一律採信。** findings 區塊沒有綁定專案、MR 或 SHA，也沒有簽章。能以 bot 帳號貼文或編輯其 note 的人，可以讓 `list_findings` 與 `review_history` 回傳任意內容。
 - **`head_sha` 取自審查開始時讀到的 MR 資料。** 審查進行中 MR 被更新時，它可能與實際被審的 diff 不一致。
 - **專案只接受數字 ID。** 不接受 `group/project` 形式的路徑。專案 ID 以字串原樣比較：允許清單寫 `0100` 不會符合 `100`。
-- **讀 MR 與 diff 的回應沒有位元組上限。** 只有 note 的讀取有上限。server 的記憶體用量會隨被審 MR 的大小變動。
-- **成功的 `review_text` 可能含降級說明。** footer 會照既有規則寫出 RAG 或 lane 設定失敗的原因，其中可能有本機路徑或錯誤訊息。這與 CI 貼出的內容相同。
+- **成功的 `review_text` 可能含降級說明。** 說明只有固定文字與數量（例如 `1 resource skipped: denylist`），不含本機路徑、檔名或上游的錯誤訊息。細節寫在 stderr 的 log。
 - **「最新的審查 note」以 note ID 最大者為準。** CI 的非增量路徑會原地更新舊 note，所以設定了多個 bot 使用者 ID 時，ID 最大的那一則不一定是最近一次審查。
 - **RAG 會把索引下載到系統暫存目錄。** process 被強制結束時，該檔案會留下。
 - **一個 MR 的 note 超過既有的分頁上限（2000 則），或 note 回應累計超過 64 MiB 時，`list_findings`（MR 來源）與 `review_history` 回 `gitlab_error`。**
 - **逾時或取消後，要等審查實際停止才輪到下一個。** AI provider 不理會取消時，該次呼叫與排在後面的呼叫都會等到它返回。
-- **stderr 的 log 可能含 GitLab 或 AI provider 的錯誤回應內容。** 這與 CI job log 的現況相同。log 不含 token，也不含被審的 diff 或完整的模型回覆。工具回傳的內容不含這些回應（見 REQ-03）。
+- **stderr 的 log 可能含 GitLab 或 AI provider 的錯誤回應內容。** log 寫出前會把 `GITLAB_TOKEN`、AI key 與 RAG embedding key 的值換成 `[redacted]`（見 REQ-01）。遮蔽不涵蓋：base64、URL 編碼或十六進位形式的憑證；被拆在兩個 log 欄位的憑證；長度不到 6 個字元的憑證；包了三層以上編碼的憑證。log 不含被審的 diff 或完整的模型回覆。
+- **`mcp` 子指令不讀 `.env`。** 憑證與設定只來自 process 的環境變數，由 MCP client 的設定提供。CI 路徑照舊讀 `.env`。
+- **敏感檔案用黑名單擋，不是白名單。** 專案設定資料夾內，路徑任何一段以 `.` 開頭的檔案，以及檔名符合黑名單（`credentials*`、`*service-account*`、`secret*`、`*.key`、`*.pem`、`id_rsa*` 等）的檔案不會被讀。黑名單以外的檔名仍會進 prompt，例如 `kubeconfig-prod.yaml`，或在黑名單名稱前面多加一個字的檔名。
+- **MR 的檔名與檢索到的文件名稱會出現在回傳內容。** footer 的檔案清單含 MR 的檔名；finding 的引用含檢索到的文件名稱。這是功能需要的內容，適用「回傳內容是不受信任的資料」那一條。
+- **操作者指定的 RAG 索引檔一律採信。** `MRI_RAG_SOURCE=path` 或 `MRI_RAG_STORE` 指到的索引檔不檢查來源。預設設定下，工作目錄裡的索引檔不會被開啟。
+- **檔案檢查以路徑為準。** 檢查與讀取之間，能寫入專案設定資料夾的本機程序可以換掉檔案；hard link 也不檢查。檔名比對的目錄清單快取以目錄的修改時間與大小判斷是否過期，能改寫修改時間的本機程序可以讓過期清單被沿用。
+- **離線指令不適用 REQ-09 的單一資料夾規則。** `eval`、`rag index` 與檢索 eval 仍讀工作目錄下的 `projects`。
 
 ## 與既有 spec 的關係
 
@@ -86,7 +91,9 @@ graph LR
 
 ## REQ-01 `mrinspect mcp` 以 stdio 啟動，stdout 只放協定訊息
 
-`mrinspect mcp` 啟動一個 stdio MCP server。stdout 只能出現 MCP 協定訊息。所有 log 寫到 stderr。`mcp` 子指令不寫 metrics 檔。log 不含 `GITLAB_TOKEN` 或 AI key 的值，也不含被審的 diff 或完整的模型回覆。
+`mrinspect mcp` 啟動一個 stdio MCP server。stdout 只能出現 MCP 協定訊息。所有 log 寫到 stderr。`mcp` 子指令不寫 metrics 檔。log 的每一筆在寫出前，把 `GITLAB_TOKEN`、AI key 與 RAG embedding key 的值換成 `[redacted]`；原樣、JSON 跳脫、HTML 跳脫、`%q` 引號形式與兩層 JSON 跳脫形式都會被換掉。長度不到 6 個字元的值不遮蔽。沒有憑證出現時，log 的位元組與未遮蔽時相同。log 不含被審的 diff 或完整的模型回覆。CI 路徑（`review`、`eval`）的 log 套用同一套遮蔽。
+
+`mcp` 子指令不讀 `.env`。
 
 設定來自環境變數。既有變數（`GITLAB_TOKEN`、`GITLAB_API_BASE`、AI 相關、`MRI_SERVICE_NAME` 等）的意義不變。本 change 新增：
 
@@ -100,7 +107,7 @@ graph LR
 啟動規則：
 
 - 任何一個變數的值不合法時，server 不啟動：stderr 寫出指出變數名稱的錯誤，exit code 非 0，stdout 沒有任何輸出。
-- `MRI_MCP_BOT_USER_IDS` 沒設定時，啟動時向 GitLab 查一次 token 本人的使用者。查詢失敗，或查到的 ID 不是正整數時，server 不啟動，規則同上。有設定時不做這次查詢。
+- `MRI_MCP_BOT_USER_IDS` 沒設定時，啟動時向 GitLab 查一次 token 本人的使用者。查詢失敗，或查到的 ID 不是正整數時，server 不啟動，規則同上。有設定時不做這次查詢。查詢只在啟動時做這一次；工具呼叫期間不查 token 使用者。bot 使用者 ID 集合是空的，或含非正整數時，server 不建立。
 - 設定了啟動專案時，RAG 來源以 `MRI_MCP_PROJECT_ID` 與 `MRI_MCP_RAG_REF` 註冊，不讀 `CI_PROJECT_ID`、`MRI_PROJECT_ID` 或任何 CI 的 branch 變數。沒有啟動專案時不註冊。註冊透過一個可以在測試中替換的函式進行。
 - `MRI_REVIEW_ENRICHMENT=true`、`MRI_INCREMENTAL_REVIEW=true`、`MRI_REVIEW_DUMP_ENABLED=true`，或 `MRI_AI_LOG_DIR` 有設定時，啟動時各寫一則 Warn，說明該設定在 `mcp` 子指令下不生效。`mcp` 子指令不寫 AI 對話紀錄檔。
 
@@ -174,15 +181,15 @@ graph LR
 審查流程與 CI 的跨 repo 路徑相同：diff 取自 GitLab API，照同一套規則縮減與驗證，以同一份 prompt 產生審查，審查文字照同一套規則清理。與 CI 不同的只有下列各點。
 
 - **不做 CI 的啟動檢查。** 不檢查 CI 環境變數，也不做 GitLab 健康檢查。專案與 MR 來自工具的輸入。
-- **不寫 GitLab。** 任何結果（成功或失敗）都不呼叫 `PostNote` 或 `UpdateNote`，包括 CI 路徑會貼錯誤 note 的情況。
-- **一次只跑一個審查。** 其他 `review_mr` 呼叫排隊等待。等待中的呼叫被取消時，不開始審查，並寫一則 Info log。`list_findings` 與 `review_history` 不排隊。
+- **不寫 GitLab。** 任何結果（成功或失敗）都不呼叫 `PostNote` 或 `UpdateNote`，包括 CI 路徑會貼錯誤 note 的情況。審查使用的 GitLab client 只提供讀取；寫入方法在型別上被換成回錯誤的實作。錯誤回報的貼文設定在 `mcp` 子指令下固定關閉。
+- **一次只跑一個審查，最多 4 個等待。** 其他 `review_mr` 呼叫排隊等待。已有 1 個在跑、4 個在等時，再來的呼叫立刻回 `busy`，不排隊。等待中的呼叫被取消時，不開始審查，並寫一則 Info log。`list_findings` 與 `review_history` 不排隊。
 - **時間上限 600 秒。** 從審查開始算起，等待時間不計入。超過時回 `timeout`。
-- **取消與逾時優先。** 呼叫被取消或逾時之後，不論審查內部成功或回什麼錯誤，結果都是 `cancelled` 或 `timeout`，而且不留資料。client 取消的呼叫通常收不到回應；`cancelled` 是工具處理函式的回傳值。
+- **取消與逾時優先。** 呼叫被取消或逾時之後，不論審查內部成功或回什麼錯誤，結果都是 `cancelled` 或 `timeout`，而且不留資料。client 取消的呼叫通常收不到回應；`cancelled` 是工具處理函式的回傳值。結果已存進記憶體之後才發現取消或逾時的，把該筆結果刪掉。
 - **等審查實際停止才換下一個。** 逾時或取消後，要等這次審查的執行返回，下一個排隊的審查才開始。
 - **RAG。** 被審專案等於啟動專案時使用 RAG；否則不使用。
 - **enrichment、增量審查、審查內容 dump 與 AI 對話紀錄檔。** 一律不使用。審查期間不讀 MR 的 note。
 - **`mode=multi`。** 只有被審專案等於啟動專案時接受；否則回 `invalid_argument`。
-- **大小上限。** 最後要回傳的 `review_text`（清理之後）超過 900000 位元組時回 `review_failed`。
+- **大小上限。** 最後要回傳的 `review_text`（清理之後）超過 900000 位元組時回 `review_failed`。讀 MR 資料或 diff 的單一回應超過 32 MiB（33554432 位元組）時回 `too_large`。
 - **失敗不留資料。** 失敗的呼叫不產生 review id，也不占記憶體中的名額。
 - **每次工具呼叫各自累積 log 統計。** 三個工具都一樣：一次呼叫的統計不含先前呼叫的事件，呼叫結束後不保留。每次 `review_mr` 結束時（不論成功或失敗）寫一則 Info log，帶這次呼叫自己的 `steps` 與 `apiCalls`。
 
@@ -200,7 +207,14 @@ graph LR
 
 `available` 為 false 時，輸出不得出現 `partial`、`count`、`items`。審查本身成功而 findings 不可用（例如模型沒有寫分隔行，或 multi 模式所有 lane 都失敗）不是錯誤。
 
-`items` 內的每個字串都去掉 `\n`、`\t` 以外的控制字元。`review_text` 不另外處理。
+回傳的字串都經過清理：
+
+| 欄位 | 去掉的字元 |
+|---|---|
+| `review_text` | `\n`、`\t` 以外的控制字元；Unicode 格式字元（類別 Cf）；U+2028、U+2029 |
+| `head_sha`、`items` 內的每個字串 | 上一列的全部，加上 `\n` 與 `\t` |
+
+900000 位元組的上限在清理之後計算。`review_history` 回傳的字串規則同 `items`。
 
 錯誤一律以工具錯誤回報。錯誤文字只含錯誤碼與 server 自己寫的說明，不含 GitLab 或 AI provider 的回應內容，不含 token。這條規則三個工具都適用。錯誤碼見 Decision tables「`review_mr` 的錯誤」。
 
@@ -246,7 +260,8 @@ graph LR
   AND 放行之前，第三個審查的 AI 呼叫數為 0；
   AND 放行之後，第一個的工具處理函式回 `cancelled`，第三個成功；
   AND 記憶體中只有第三個的結果；
-  AND 第一個進行中時，`review_history` 的呼叫不用等它就回傳
+  AND 第一個進行中時，`review_history` 的呼叫不用等它就回傳；
+  AND 第 6 個同時到達的呼叫回 `busy`
 - Test mapping: `internal/mcpserver/review_test.go::TestReviewMR_RunsOneAtATimeAndHonoursCancel`
 - Verification command: `go test ./internal/mcpserver/ -run 'TestReviewMR_RunsOneAtATimeAndHonoursCancel' -count=1`
 
@@ -349,7 +364,7 @@ graph LR
 - GIVEN bot 使用者 ID 集合是 7 與 8；MR 上依 note ID 由小到大有：作者 7 的審查 note（1 個 finding，貼出後被編輯過）、作者 8 的一般留言（第一行不是 marker）、作者 9 的偽造 note（第一行是 marker，區塊內有 3 個 finding）
 - WHEN 以 `project_id`＋`mr_iid` 呼叫 `list_findings`
 - THEN `status` 為 `ok`，`total_count` 為 1，`note_id` 是作者 7 那一則；
-  AND 另一個 server 沒有設定 `MRI_MCP_BOT_USER_IDS`、假 GitLab 的 token 使用者 ID 是 9，對同一個 MR 呼叫時 `total_count` 為 3，`note_id` 是作者 9 那一則
+  AND bot 使用者 ID 集合是空的 server 對同一個 MR 讀 note 時，不採信任何一則 note，也不向 GitLab 查 token 使用者（`New` 不接受空的集合；這個 server 是測試直接組出來的）
 - Test mapping: `internal/mcpserver/findings_test.go::TestListFindings_TrustsOnlyBotAuthors`
 - Verification command: `go test ./internal/mcpserver/ -run 'TestListFindings_TrustsOnlyBotAuthors' -count=1`
 
@@ -428,6 +443,54 @@ GitLab client 因為 HTTP 狀態碼 400 以上的回應而回傳的錯誤，必�
 - Test mapping: `internal/gitlab/client_status_test.go::TestClient_ErrorsExposeHTTPStatus`
 - Verification command: `go test ./internal/gitlab/ -run 'TestClient_ErrorsExposeHTTPStatus' -count=1`
 
+## REQ-09 專案設定資料夾的讀取限制
+
+專案設定資料夾的位置由 `PROJECTS_DIR` 決定，預設是工作目錄下的 `projects`。專案設定、lane 設定與範本、RAG 資源都從同一個資料夾讀。
+
+- **不離開資料夾。** 每個要讀的路徑先解開 symlink，結果必須仍在資料夾內。相對路徑的 `PROJECTS_DIR` 解開後必須仍在工作目錄內；絕對路徑的 `PROJECTS_DIR` 由操作者指定，視為可信任。
+- **`PROJECTS_DIR` 不是預設值時，宣告的路徑要以 `projects/` 開頭。** 這個前綴對應到 `PROJECTS_DIR`；其他寫法的路徑被拒絕。`PROJECTS_DIR` 是絕對路徑時，工作目錄下的設定檔、範本與資源都不會被讀。
+- **檔名要與磁碟上的相同。** 路徑的每一段必須與所在目錄列出的名稱逐位元組相同。在不分大小寫的檔案系統上，`SECRETS.yaml` 或 `ſecrets.yaml` 不能用來讀 `secrets.yaml`。
+- **隱藏檔與敏感檔不讀。** 路徑任何一段以 `.` 開頭，或檔名符合黑名單時拒絕。黑名單不分大小寫，與 RAG 匯入用的是同一份。
+- **識別字限制字元。** lane ID 與資源集名稱必須符合 `^[a-z0-9][a-z0-9_-]{0,63}$`；系統名稱與 service type 不得含路徑分隔或 `..`。不符合時整份設定載入失敗。
+- **失敗時的回傳內容是固定文字。** 被拒絕的路徑只以固定文字與數量出現在降級說明；檔名與原因寫在 stderr 的 log。lane 失敗的原因也是固定文字，不含 AI provider 的錯誤內容。
+- **資料夾不可用時退回 single。** 資料夾不存在、離開了允許的範圍或無法讀取時，`mode=multi` 改用 single 審查，降級說明是 `lanes configuration could not be loaded`。
+
+### S-22 工作目錄的檔案進不了 prompt
+
+- GIVEN 一個工作目錄，其 `projects` 內的設定宣告了下列路徑：指到資料夾外的 symlink、`../` 路徑、`.env`、`.git/config`、`credentials.json`、以 `ſecrets.yaml` 讀 `secrets.yaml`，以及一個正常的文件
+- WHEN 以 `mode=multi` 審查啟動專案
+- THEN 送給 AI 的 prompt 含正常文件的內容；
+  AND 不含其他任何一個檔案的內容；
+  AND `review_text` 不含任何被拒絕的檔名，只含固定文字與數量
+- Test mapping: `internal/ragwire/sensitive_test.go::TestFullLoaderSkipsSensitiveFiles`
+- Verification command: `go test -race ./internal/pathconfine/ ./internal/ragwire/ ./internal/lane/ ./internal/rag/resources/`
+
+### S-23 操作者指定絕對路徑時，工作目錄的設定不被讀
+
+- GIVEN `PROJECTS_DIR` 是一個絕對路徑，該資料夾與工作目錄的 `projects` 各有一份 lane 設定、範本與資源，內容不同
+- WHEN 組出 lane 的 prompt
+- THEN prompt 只含 `PROJECTS_DIR` 那一份的內容；
+  AND 不以 `projects/` 開頭的宣告路徑被拒絕
+- Test mapping: `internal/ragwire/projects_dir_test.go::TestAbsoluteProjectsDirIsTheOnlyRoot`
+- Verification command: `go test -race ./internal/ragwire/ ./internal/lane/ ./internal/rag/resources/`
+
+### S-24 憑證不出現在 log
+
+- GIVEN GitLab 與 AI provider 的錯誤回應內容含 `GITLAB_TOKEN` 與 AI key 的值
+- WHEN `review_mr` 失敗並寫出 log
+- THEN stderr 與 stdout 都不含這兩個值；
+  AND 出現的位置是 `[redacted]`
+- Test mapping: `internal/mcpserver/redaction_test.go::TestReviewMR_LogRedactsCredentials`
+- Verification command: `go test -race ./internal/logger/ ./internal/mcpserver/ ./cmd/mrinspect/`
+
+### S-25 重導向到其他主機時不帶 token
+
+- GIVEN GitLab API 回一個指到不同 scheme、主機或 port 的重導向
+- WHEN client 跟著重導向
+- THEN 後續請求不帶 `PRIVATE-TOKEN` 標頭
+- Test mapping: `internal/gitlab/redirect_test.go::TestClient_CrossHostRedirectDropsToken`
+- Verification command: `go test -race ./internal/gitlab/`
+
 ## Decision tables
 
 ### `review_mr` 的錯誤
@@ -441,12 +504,14 @@ GitLab client 因為 HTTP 狀態碼 400 以上的回應而回傳的錯誤，必�
 | `mode` 不是三個合法值之一 | `invalid_argument` | S-07 |
 | `project_id` 不在允許清單 | `project_not_allowed` | S-18 |
 | `mode=multi`，被審專案不是啟動專案 | `invalid_argument` | S-10 |
+| 已有 1 個審查在跑、4 個在等 | `busy` | S-09 |
 | 等待中，呼叫被取消 | `cancelled` | S-09 |
 | 審查進行中，呼叫被取消 | `cancelled` | S-07 |
 | 審查開始後超過時間上限 | `timeout` | S-07 |
 | GitLab 回 404 | `not_found` | S-07 |
 | GitLab 回 401 或 403 | `forbidden` | S-07 |
 | GitLab 回其他 400 以上的狀態碼、沒有收到 HTTP 回應，或回應內容無法解析 | `gitlab_error` | S-07 |
+| 讀 MR 資料或 diff 的單一回應超過 32 MiB | `too_large` | S-07 |
 | MR 資料未通過既有的 MR 驗證 | `invalid_mr` | S-07 |
 | diff 未通過既有的 diff 驗證（空的、太大、檔案太多、沒有支援的檔案），或縮減後仍放不進 prompt 預算 | `diff_rejected` | S-07 |
 | AI provider 的所有嘗試都失敗，或審查內容在重試後仍未通過驗證 | `review_failed` | S-07 |
@@ -519,6 +584,7 @@ GitLab client 因為 HTTP 狀態碼 400 以上的回應而回傳的錯誤，必�
 - [ ] 允許清單為選填，設定後管三個工具（REQ-07）
 - [ ] findings 不可用或沒有區塊時回報「未知」，不回報零個 finding（REQ-03、REQ-05、REQ-06）
 - [ ] 逾時、取消、AI 失敗、GitLab 404／403 各有明確錯誤碼（REQ-03、REQ-08）
+- [x] 在不受信任的 checkout 裡啟動時，checkout 的檔案不會把憑證或任意文字帶給模型或呼叫端
 
 ## Rejected options
 
@@ -555,7 +621,8 @@ GitLab client 因為 HTTP 狀態碼 400 以上的回應而回傳的錯誤，必�
 - REQ-06：REFUTED → 修訂。state 行改為對第 2 行套用 `ParseState`；刪除 100 筆上限。
 - REQ-07：SURVIVED。
 - REQ-08：REFUTED → 修訂。重試用盡時也要帶狀態碼；測試涵蓋列 note 的路徑；不再要求錯誤字串以固定文字開頭。
+- 安全審查（eagle 加三席抗辯）：0/3 SURVIVED → 新增 REQ-09，修訂 REQ-01、REQ-03 與已知限制。之後 eagle 重驗 6 輪，最後兩輪 CONFIRMED。
 
-作者接受、未修的項目（都已寫進「已知限制」）：stderr 的 log 可能含上游錯誤回應；`head_sha` 可能與 diff 不一致；bot 作者名下的 note 內容一律採信；讀 MR 與 diff 的回應沒有位元組上限；`invalid_mr` 與 `diff_rejected` 維持兩個錯誤碼。
+作者接受、未修的項目（都已寫進「已知限制」）：stderr 的 log 可能含上游錯誤回應；`head_sha` 可能與 diff 不一致；bot 作者名下的 note 內容一律採信；讀 MR 與 diff 的回應沒有位元組上限；`invalid_mr` 與 `diff_rejected` 維持兩個錯誤碼。 其中「讀 MR 與 diff 的回應沒有位元組上限」已在之後的安全審查修正，見 REQ-03 的大小上限。
 
 未驗證：MCP Go SDK v1.9.1 的行為（同時處理多個工具呼叫、取消的傳遞、handler panic 的處理）只來自文件摘要，SDK 尚未加入本 repo。tasks 的第一個 `[INFRA]` 任務必須先以 in-memory transport 編譯並跑通一次 `tools/list`。
