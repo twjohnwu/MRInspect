@@ -33,3 +33,7 @@ CLAUDE.local.md
 openspec/*
 specs/*
 /mrinspect
+
+# tool-selection eval
+.mrinspect-eval/
+eval/*.incomplete.md

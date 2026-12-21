@@ -18,11 +18,13 @@ import (
 	"mrinspect/internal/evalrun"
 	"mrinspect/internal/gitlab"
 	"mrinspect/internal/interfaces"
+	"mrinspect/internal/mcpserver"
 	"mrinspect/internal/project"
 	"mrinspect/internal/prompt"
 	"mrinspect/internal/ragcmd"
 	"mrinspect/internal/retrievaleval"
 	"mrinspect/internal/reviewer"
+	"mrinspect/internal/toolselecteval"
 	"mrinspect/internal/validator"
 )
 
@@ -69,6 +71,26 @@ func main() {
 		if err := evalrun.CIGuard(); err != nil {
 			slog.Error("evaluation refused", "error", err)
 			os.Exit(1)
+		}
+		toolDefs, err := mcpserver.ToolDefinitions(ctx)
+		if err != nil {
+			slog.Error("evaluation failed to list tools", "error", err)
+			os.Exit(1)
+		}
+		toolNames := make([]string, len(toolDefs))
+		for i, d := range toolDefs {
+			toolNames[i] = d.Name
+		}
+		toolOpts, isToolsRun, err := toolselecteval.ParseOptions(args, toolNames)
+		if err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return
+			}
+			slog.Error("evaluation arguments error", "error", err)
+			os.Exit(1)
+		}
+		if isToolsRun {
+			os.Exit(runToolSelectionEval(ctx, toolOpts, toolDefs))
 		}
 		flags := flag.NewFlagSet("eval", flag.ContinueOnError)
 		fixturesDir := flags.String("fixtures", "eval/fixtures", "directory containing evaluation fixtures")

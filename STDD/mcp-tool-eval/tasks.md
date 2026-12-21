@@ -80,7 +80,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`。
 - Verification command: `go test ./internal/toolselecteval/ -run 'TestPrompts_ShippedSetComposition|TestPrompts_InvalidSetsAreRejected' -count=1 -v`
 
-## T9 `[ ]` `S-01` [NEW] 旗標解析與 `main.go` 接線
+## T9 `[x]` `S-01` [NEW] 旗標解析與 `main.go` 接線
 
 - 檔案：`internal/toolselecteval/options.go`（加 `ParseOptions`）、`internal/toolselecteval/options_test.go`（NEW）、`cmd/mrinspect/main.go`（eval 分支）、`.gitignore`
 - RED：`TestOptions_FlagRules`（REQ-01 / S-01）。另外確認 `-tools -fixtures x -modes single -store y` 解析成功。stub：回傳零值的 `ParseOptions`。
