@@ -62,7 +62,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`。
 - Verification command: `go test ./internal/toolselecteval/ -run 'TestRun_SendsServerToolDefinitions|TestRun_PacingNoRetryAndEmptyResponses' -count=1 -v`
 
-## T7 `[ ]` `S-07,S-08,S-09` [NEW] 狀態檔：接著跑、壞掉的行
+## T7 `[x]` `S-07,S-08,S-09` [NEW] 狀態檔：接著跑、壞掉的行
 
 - 檔案：`internal/toolselecteval/state.go`（加 `loadState`）、`internal/toolselecteval/run.go`（`Run` 加上讀狀態）、`internal/toolselecteval/state_test.go`（NEW）
 - RED：`TestState_ResumeAndStopRule`（REQ-04 / S-07）、`TestState_WhatInvalidatesResults`（REQ-04 / S-08）、`TestState_CorruptLinesRawArgsAndNoKey`（REQ-04 / S-09）。S-09 的假憑證用不帶真實 provider 前綴的字串；log 用寫進 buffer 的 logger 加上既有的遮蔽 writer，報告用 `BuildReport` 的輸出。stub：回傳空結果的 `loadState`。

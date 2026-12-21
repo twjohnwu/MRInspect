@@ -77,6 +77,21 @@ type runner struct {
 	lastSent    time.Time
 	sent        bool
 	consecutive int
+	state       map[stateKey]Record // completed runs read from the state file
+}
+
+// stored returns the state-file record of the requested run, when one
+// exists. Only the key counts: the variant and question id of the returned
+// record are the requested ones, so a renamed question reuses the result.
+func (r *runner) stored(v variant, q Question, run int) (Record, bool) {
+	rec, ok := r.state[stateKey{
+		Provider:    r.deps.ProviderName,
+		Model:       r.deps.Model,
+		RequestHash: requestHash(q.Prompt, v.tools),
+		Run:         run,
+	}]
+	rec.Variant, rec.QuestionID = v.name, q.ID
+	return rec, ok
 }
 
 // Run sends every requested run of every question to the model. Each slot
@@ -84,7 +99,7 @@ type runner struct {
 // executed. A cancelled ctx stops the run and returns ctx's error together
 // with the slots decided so far.
 func Run(ctx context.Context, opts Options, deps Deps) (Result, error) {
-	r := &runner{opts: opts, deps: deps}
+	r := &runner{opts: opts, deps: deps, state: loadState(deps.StatePath, deps.Log)}
 	var res Result
 	for _, v := range variants(opts, deps.Tools) {
 		for _, q := range deps.Questions {
@@ -94,7 +109,9 @@ func Run(ctx context.Context, opts Options, deps Deps) (Result, error) {
 					res.Slots = append(res.Slots, slot)
 					return res, err
 				}
-				if r.consecutive < stopAfterConsecutive {
+				if rec, ok := r.stored(v, q, run); ok {
+					slot.Record = &rec
+				} else if r.consecutive < stopAfterConsecutive {
 					rec, err := r.attempt(ctx, v, q, run)
 					slot.Record = rec
 					if err != nil {
