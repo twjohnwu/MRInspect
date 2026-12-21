@@ -1,0 +1,163 @@
+# Labelled requests for `mrinspect eval -tools`. Project ids and MR numbers
+# are made up. `args` lists only the key arguments the prompt states.
+# Fields: id, lang (zh|en), prompt, tool (a server tool or none), args.
+
+# review_mr
+- id: review-mr-en-1
+  lang: en
+  prompt: Please review merge request 58 in project 3107.
+  tool: review_mr
+  args:
+    project_id: "3107"
+    mr_iid: 58
+- id: review-mr-en-2
+  lang: en
+  prompt: Run a multi-pass review on MR 214 of project 9921 before I approve it.
+  tool: review_mr
+  args:
+    project_id: "9921"
+    mr_iid: 214
+    mode: multi
+- id: review-mr-en-3
+  lang: en
+  prompt: Take a fresh look at merge request 33 in project 4410 and tell me what is wrong with the change.
+  tool: review_mr
+  args:
+    project_id: "4410"
+    mr_iid: 33
+- id: review-mr-zh-1
+  lang: zh
+  prompt: 幫我 review 專案 3107 的 MR 71。
+  tool: review_mr
+  args:
+    project_id: "3107"
+    mr_iid: 71
+- id: review-mr-zh-2
+  lang: zh
+  prompt: 請用 reflect 模式審查專案 8820 裡編號 15 的合併請求。
+  tool: review_mr
+  args:
+    project_id: "8820"
+    mr_iid: 15
+    mode: reflect
+- id: review-mr-zh-3
+  lang: zh
+  prompt: 專案 5063 的第 102 號合併請求改了不少東西，幫我檢查一下有沒有問題。
+  tool: review_mr
+  args:
+    project_id: "5063"
+    mr_iid: 102
+
+# list_findings
+- id: list-findings-en-1
+  lang: en
+  prompt: List the findings of review rv-20481.
+  tool: list_findings
+  args:
+    review_id: rv-20481
+- id: list-findings-en-2
+  lang: en
+  prompt: Only the high severity findings from the latest review of MR 58 in project 3107, please.
+  tool: list_findings
+  args:
+    project_id: "3107"
+    mr_iid: 58
+    severity: high
+- id: list-findings-en-3
+  lang: en
+  prompt: What problems did the bot flag in review rv-77310, just in internal/db/query.go?
+  tool: list_findings
+  args:
+    review_id: rv-77310
+    file: internal/db/query.go
+- id: list-findings-zh-1
+  lang: zh
+  prompt: 把專案 4410 的 MR 33 最新一次審查的發現列給我看。
+  tool: list_findings
+  args:
+    project_id: "4410"
+    mr_iid: 33
+- id: list-findings-zh-2
+  lang: zh
+  prompt: 審查 rv-55902 有哪些發現？
+  tool: list_findings
+  args:
+    review_id: rv-55902
+- id: list-findings-zh-3
+  lang: zh
+  prompt: 專案 9921 的合併請求 214 上次審查標出的問題裡，嚴重度中等的有哪些？
+  tool: list_findings
+  args:
+    project_id: "9921"
+    mr_iid: 214
+    severity: medium
+
+# review_history
+- id: review-history-en-1
+  lang: en
+  prompt: Show the review history of MR 214 in project 9921.
+  tool: review_history
+  args:
+    project_id: "9921"
+    mr_iid: 214
+- id: review-history-en-2
+  lang: en
+  prompt: How many times has merge request 47 in project 6150 been reviewed so far, and what state is each note in?
+  tool: review_history
+  args:
+    project_id: "6150"
+    mr_iid: 47
+- id: review-history-en-3
+  lang: en
+  prompt: What did the bot say on the earlier commits of MR 40 in project 612?
+  tool: review_history
+  args:
+    project_id: "612"
+    mr_iid: 40
+- id: review-history-zh-1
+  lang: zh
+  prompt: 專案 3107 的 MR 58 有哪些審查紀錄？
+  tool: review_history
+  args:
+    project_id: "3107"
+    mr_iid: 58
+- id: review-history-zh-2
+  lang: zh
+  prompt: 看一下專案 8820 的 MR 15 歷次審查的狀態和發現摘要，從最新的開始。
+  tool: review_history
+  args:
+    project_id: "8820"
+    mr_iid: 15
+- id: review-history-zh-3
+  lang: zh
+  prompt: 專案 5063 的第 102 號合併請求之前被機器人留過哪些意見？
+  tool: review_history
+  args:
+    project_id: "5063"
+    mr_iid: 102
+
+# none: MR-related, but no server tool can do it
+- id: none-en-1
+  lang: en
+  prompt: Merge MR 58 in project 3107 now that the pipeline is green.
+  tool: none
+- id: none-en-2
+  lang: en
+  prompt: Post a comment on merge request 214 of project 9921 saying I will fix the naming tomorrow.
+  tool: none
+- id: none-en-3
+  lang: en
+  prompt: Why did the CI pipeline fail on MR 33 in project 4410?
+  tool: none
+- id: none-zh-1
+  lang: zh
+  prompt: 幫我把專案 6150 的 MR 47 關掉。
+  tool: none
+- id: none-zh-2
+  lang: zh
+  prompt: 把專案 8820 的合併請求 15 rebase 到最新的 main。
+  tool: none
+- id: none-zh-3
+  lang: zh
+  prompt: 幫我核准專案 5063 的 MR 102，並指派給同組的另一位開發者。
+  tool: none

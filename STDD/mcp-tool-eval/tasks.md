@@ -71,7 +71,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`；`go test ./internal/toolselecteval/ -count=1` 全綠。
 - Verification command: `go test ./internal/toolselecteval/ -run 'TestState_ResumeAndStopRule|TestState_WhatInvalidatesResults|TestState_CorruptLinesRawArgsAndNoKey' -count=1 -v`
 
-## T8 `[ ]` `S-13,S-14` [NEW] 題庫與載入檢查
+## T8 `[x]` `S-13,S-14` [NEW] 題庫與載入檢查
 
 - 檔案：`internal/toolselecteval/prompts.go`（加 `LoadQuestions`）、`internal/toolselecteval/prompts_test.go`（NEW）、`eval/tool-prompts.yaml`（NEW）
 - RED：`TestPrompts_ShippedSetComposition`（REQ-07 / S-13）、`TestPrompts_InvalidSetsAreRejected`（REQ-07 / S-14）。S-14 的「假 provider 沒有被呼叫」：測試用一個小的輔助函式依序呼叫 `LoadQuestions` 與 `Run`，確認載入失敗時假 provider 的呼叫次數是 0。stub：回傳 `nil, nil` 的 `LoadQuestions`；`eval/tool-prompts.yaml` 在 RED 階段只有一題，讓 S-13 因為題數不對而失敗。
