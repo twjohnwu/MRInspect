@@ -141,6 +141,14 @@ language: zh-TW
 - 內容：文件用語依各檔既有的語言。設定範例不含任何真實的 token、專案 ID 或主機名稱。
 - Verification command: `make build && make test && make lint-lane-ids && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --max-issues-per-linter=0 --max-same-issues=0 && make vuln`
 
+## T15 `[x]` `S-22,S-23,S-24,S-25` [MODIFY] 安全審查後的加固
+
+- 原因：實作完成後的安全審查找到的問題，依修訂後的 spec（REQ-01、REQ-03、REQ-09）補上。四個 scenario 分屬不同的測試檔，因為修正是分批做的，每一批各自有測試先紅後綠。
+- 檔案：`internal/pathconfine/`（NEW）、`internal/logger/redact.go`（NEW）、`internal/gitlab/redirect.go`（NEW）、`internal/gitlab/client.go`（回應上限）、`internal/project/loader.go`、`internal/lane/{registry,compose,parse,fanout}.go`、`internal/rag/resources/loader.go`、`internal/rag/intake/denylist.go`、`internal/ragwire/{degradation,lane_resources,review_path}.go`、`internal/reviewer/{multilane,reviewer,footer}.go`、`internal/mcpserver/{review,items,errors,wire,server}.go`、`cmd/mrinspect/{main,mcp,wiring}.go`
+- 內容：T7 的錯誤分類加上 `too_large`；T8 的排隊加上 4 個等待的上限與 `busy`；`forceMCPSettings` 加上 `ErrorReporting.PostToMR`。
+- RED／GREEN：`TestFullLoaderSkipsSensitiveFiles`（S-22）、`TestAbsoluteProjectsDirIsTheOnlyRoot`（S-23）、`TestReviewMR_LogRedactsCredentials`（S-24）、`TestClient_CrossHostRedirectDropsToken`（S-25）。
+- Verification command: `go test -race ./internal/pathconfine/ ./internal/ragwire/ ./internal/lane/ ./internal/rag/resources/ ./internal/logger/ ./internal/mcpserver/ ./internal/gitlab/ ./cmd/mrinspect/`
+
 ## Manual verification checklist
 
 - [ ] `S-20` [MANUAL] 掛進真實的 MCP client，對真實 MR 依序呼叫 `review_history`、`list_findings`（MR 來源）、`review_mr`、`list_findings`（review id 來源），依 spec S-20 逐項確認。
@@ -185,5 +193,6 @@ flowchart LR
 - [x] S-16、S-17 → T11
 - [x] S-18 → T12
 - [x] S-19 → T2
+- [x] S-22、S-23、S-24、S-25 → T15
 - [ ] S-20 → Manual verification checklist
 - [x] 文件與全套 gate → T14

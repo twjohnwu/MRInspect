@@ -19,7 +19,7 @@ import (
 )
 
 // forceMCPSettings returns a copy of cfg with the settings every review_mr
-// call fixes, whatever the process environment says. The seven forced fields
+// call fixes, whatever the process environment says. The eight forced fields
 // are scalars of value-typed structs, so the copy shares no state that the
 // forcing could change in cfg. Callers build it once per call and pass it down.
 // Every top-level field of config.Config has a decision in forced_test.go.
