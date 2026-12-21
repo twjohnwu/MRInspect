@@ -44,7 +44,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`。
 - Verification command: `go test ./internal/toolselecteval/ -run 'TestScore_DecisionTable' -count=1 -v`
 
-## T5 `[ ]` `S-10,S-11,S-12` [NEW] 報告
+## T5 `[x]` `S-10,S-11,S-12` [NEW] 報告
 
 - 檔案：`internal/toolselecteval/report.go`（NEW）、`internal/toolselecteval/report_test.go`（NEW）、`internal/toolselecteval/options.go`（NEW，只放 `Options` 型別）、`internal/toolselecteval/run.go`（NEW，只放 `Slot`、`Result` 型別與 `Incomplete`）；`Header` 型別放 `report.go`
 - RED：`TestReport_Numbers`（REQ-05 / S-10）、`TestReport_IncompleteDoesNotOverwrite`（REQ-05 / S-11）、`TestReport_DiscriminationVerdicts`（REQ-06 / S-12）。測試直接建立 `Slot`，不經過 `Run`。S-10 另外確認表頭含產生時間（UTC）、provider、模型、每題次數、工具定義雜湊、題數。stub：回傳空字串的 `BuildReport` 與不做事的 `WriteReport`。
