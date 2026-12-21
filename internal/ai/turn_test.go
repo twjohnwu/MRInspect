@@ -849,7 +849,7 @@ func TestNewProvider_StoreFollowsRemoteState(t *testing.T) {
 		defer server.Close()
 
 		provider, err := newProvider(newProviderTestConfig(false, "enabled"), newTurnTestLogger(t),
-			WithOpenAIBaseURL(server.URL), WithOpenAIHTTPClient(server.Client()))
+			providerSeams{OpenAI: []OpenAIOption{WithOpenAIBaseURL(server.URL), WithOpenAIHTTPClient(server.Client())}})
 		if err != nil {
 			t.Fatalf("newProvider: %v", err)
 		}
@@ -868,7 +868,7 @@ func TestNewProvider_StoreFollowsRemoteState(t *testing.T) {
 		defer server.Close()
 
 		provider, err := newProvider(newProviderTestConfig(true, "disabled"), newTurnTestLogger(t),
-			WithOpenAIBaseURL(server.URL), WithOpenAIHTTPClient(server.Client()))
+			providerSeams{OpenAI: []OpenAIOption{WithOpenAIBaseURL(server.URL), WithOpenAIHTTPClient(server.Client())}})
 		if err != nil {
 			t.Fatalf("newProvider: %v", err)
 		}
@@ -887,7 +887,7 @@ func TestNewProvider_StoreFollowsRemoteState(t *testing.T) {
 		defer server.Close()
 
 		provider, err := newProvider(newProviderTestConfig(true, "enabled"), newTurnTestLogger(t),
-			WithOpenAIBaseURL(server.URL), WithOpenAIHTTPClient(server.Client()))
+			providerSeams{OpenAI: []OpenAIOption{WithOpenAIBaseURL(server.URL), WithOpenAIHTTPClient(server.Client())}})
 		if err != nil {
 			t.Fatalf("newProvider: %v", err)
 		}

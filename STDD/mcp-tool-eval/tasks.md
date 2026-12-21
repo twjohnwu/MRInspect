@@ -17,7 +17,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`；`go test ./internal/ai/ ./internal/enrich/ -count=1` 全綠。
 - Verification command: `go test ./internal/ai/ -run 'TestTurn_OmitHint' -count=1 -v`
 
-## T2 `[ ]` `S-16` [MODIFY] 關閉重試後一次只有一個 HTTP 請求
+## T2 `[x]` `S-16` [MODIFY] 關閉重試後一次只有一個 HTTP 請求
 
 - 檔案：`internal/config/config.go`（`APIConfig`）、`internal/ai/anthropic.go`（新選項 `WithAnthropicMaxRetries`）、`internal/ai/provider.go`（`newProvider`）、`internal/ai/single_attempt_test.go`（NEW），以及既有呼叫 `newProvider` 的測試檔
 - RED：`TestProvider_SingleAttemptSendsOneRequest`（REQ-02 / S-16）：三個 provider 經同 package 的 `newProvider` 建立，以 `providerSeams` 傳入各自的 base URL 與 HTTP client 選項，各接一個每次都回 429 並計數的測試伺服器；設定 `RetryAttempts = 1`、`DisableSDKRetry = true` 時每個伺服器恰好收到 1 個請求；另測 Anthropic 在 `DisableSDKRetry = false`（其餘相同）時收到多於 1 個請求。重試的等待時間在測試內設成最小值。stub：`APIConfig` 加上 `DisableSDKRetry bool` 欄位；`newProvider` 改收 `providerSeams`（三組選項都會傳給對應的 provider）並改寫既有呼叫端；`newProvider` 尚未讀 `DisableSDKRetry`。

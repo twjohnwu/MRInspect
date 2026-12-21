@@ -40,6 +40,9 @@ type APIConfig struct {
 	TimeoutMs        int
 	PerCallTimeoutMs int
 	AILogDir         string
+	// DisableSDKRetry turns off the provider SDK's own retries so one attempt
+	// sends exactly one HTTP request. Not bound to an environment variable.
+	DisableSDKRetry bool
 }
 
 type ValidationConfig struct {

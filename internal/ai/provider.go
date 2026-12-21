@@ -21,21 +21,33 @@ type Provider interface {
 }
 
 func NewProvider(cfg config.Config, log *logger.Logger) (Provider, error) {
-	return newProvider(cfg, log)
+	return newProvider(cfg, log, providerSeams{})
+}
+
+// providerSeams carries per-provider options injected through the
+// config-driven construction path, such as an httptest base URL and HTTP
+// client. NewProvider passes the zero value.
+type providerSeams struct {
+	OpenAI    []OpenAIOption
+	Anthropic []AnthropicOption
+	Gemini    []GeminiOption
 }
 
 // newProvider is NewProvider's implementation, with an unexported seam for
-// tests to inject OpenAI options (an httptest base URL and HTTP client)
-// through the config-driven construction path. NewProvider calls this with
-// no extra options.
-func newProvider(cfg config.Config, log *logger.Logger, openaiOpts ...OpenAIOption) (Provider, error) {
+// tests to inject provider options through the config-driven construction
+// path.
+func newProvider(cfg config.Config, log *logger.Logger, seams providerSeams) (Provider, error) {
 	pcfg := cfg.Providers[cfg.AIProvider]
 	var provider Provider
 	switch cfg.AIProvider {
 	case config.ProviderAnthropic:
-		provider = NewAnthropicProvider(cfg.AIProviderKey, pcfg, log)
+		opts := seams.Anthropic
+		if cfg.API.DisableSDKRetry {
+			opts = append([]AnthropicOption{WithAnthropicMaxRetries(0)}, opts...)
+		}
+		provider = NewAnthropicProvider(cfg.AIProviderKey, pcfg, log, opts...)
 	case config.ProviderGemini:
-		p, err := NewGeminiProvider(context.Background(), cfg.AIProviderKey, pcfg, log)
+		p, err := NewGeminiProvider(context.Background(), cfg.AIProviderKey, pcfg, log, seams.Gemini...)
 		if err != nil {
 			return nil, fmt.Errorf("NewProvider: %s: %w", cfg.AIProvider, err)
 		}
@@ -43,7 +55,7 @@ func newProvider(cfg config.Config, log *logger.Logger, openaiOpts ...OpenAIOpti
 	case config.ProviderOpenAI:
 		opts := append([]OpenAIOption{
 			WithOpenAIRemoteState(cfg.Enrichment.Enabled && cfg.Enrichment.RemoteState == "enabled"),
-		}, openaiOpts...)
+		}, seams.OpenAI...)
 		provider = NewOpenAIProvider(cfg.AIProviderKey, pcfg, log, opts...)
 	default:
 		return nil, fmt.Errorf("NewProvider: unknown provider %q", cfg.AIProvider)

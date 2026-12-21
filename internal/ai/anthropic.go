@@ -26,6 +26,14 @@ func WithAnthropicBaseURL(baseURL string) AnthropicOption {
 	}
 }
 
+// WithAnthropicMaxRetries sets how many times the SDK itself retries a failed
+// request. The SDK default is 2; 0 turns its retries off.
+func WithAnthropicMaxRetries(n int) AnthropicOption {
+	return func(options *[]option.RequestOption) {
+		*options = append(*options, option.WithMaxRetries(n))
+	}
+}
+
 func WithAnthropicHTTPClient(client *http.Client) AnthropicOption {
 	return func(options *[]option.RequestOption) {
 		*options = append(*options, option.WithHTTPClient(client))
