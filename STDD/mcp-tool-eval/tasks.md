@@ -96,6 +96,15 @@ language: zh-TW
 - 內容：文件用英文，比照兩個檔案現有的寫法。不寫任何真實的專案、主機或人名。
 - Verification command: `make build && make test && make lint-lane-ids && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --max-issues-per-linter=0 --max-same-issues=0 && make vuln`
 
+## T11 `[ ]` `S-17` [MODIFY] 送出的順序與 degraded 的範圍
+
+- 檔案：`internal/toolselecteval/run.go::Run`（送出的順序；degraded 只含被改工具的題）、`internal/toolselecteval/run_order_test.go`（NEW）、`internal/toolselecteval/state_test.go::TestState_WhatInvalidatesResults`（依修訂後的 S-08 補一個情況）、`eval/README.md`（請求數）
+- RED：`TestRun_FailingQuestionDoesNotBlockOthers`（REQ-04、REQ-06 / S-17）；在 `TestState_WhatInvalidatesResults` 補「`-degrade` 指到別的工具時呼叫 0 次」（REQ-06 / S-08）。
+- GREEN：改 `Run` 的送出順序；degraded 變體只含標註工具等於被改工具的題；`Result.Slots` 的排列不變。
+- REFACTOR：SOLID＋DRY 檢查。
+- Spec re-check：`/stdd-lint`；`eval/README.md` 的請求數改成 72 與 90。
+- Verification command: `go test ./internal/toolselecteval/ -run 'TestRun_FailingQuestionDoesNotBlockOthers|TestState_WhatInvalidatesResults' -count=1 -v`
+
 ## Manual verification checklist
 
 - [ ] `S-15` [MANUAL] 用真實模型跑 `./bin/mrinspect eval -tools -degrade review_history` 直到 exit code 為 0，依 spec S-15 逐項確認，並把 `signal` 的值與兩個命中率記在這裡。
@@ -113,6 +122,7 @@ flowchart LR
   T3 --> T8
   T7 --> T8
   T2 --> T9
+  T7 --> T11
   T8 --> T9
   T9 --> T10
 ```

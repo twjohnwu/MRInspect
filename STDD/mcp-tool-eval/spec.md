@@ -1,7 +1,7 @@
 ---
 status: approved
 approved_date: 2026-12-21
-approved_fingerprint: dc47248b164032a169caa10c0130afe5c35dd63ee79c6dc266e37af93fadc11b
+approved_fingerprint: 03cd75980cfecfbf70cdcd32e9d88d3b4e279c4610a4cbddbe5e04712f455009
 design_ux_fingerprint: null
 language: zh-TW
 ---
@@ -33,9 +33,9 @@ flowchart LR
 - **一次只量一個模型。** 用 `AI_PROVIDER` 與對應的 `ANTHROPIC_MODEL`、`GEMINI_MODEL` 或 `OPENAI_MODEL` 指定的那一個。要比較模型就換設定再跑一次。
 - **不能強制或禁止工具呼叫。** provider 層沒有這個設定，模型自行決定。
 - **題庫小。** 24 題，每個工具 6 題、各 3 次。一次答錯，該工具的命中率變動約 5.6 個百分點（18 次中的 1 次）；一題 3 次全錯是 16.7 個百分點。數字是趨勢，不是精確值。
-- **免費額度下要跨多天。** 一輪 72 個請求，加鑑別力檢查再 72 個。指令每 13 秒送一個請求，一輪至少 15 分鐘。
+- **免費額度下要跨多天。** 一輪 72 個請求，加鑑別力檢查再 18 個。指令每 13 秒送一個請求，一輪至少 15 分鐘。
 - **不看回應的結束原因。** provider 層沒有回報結束原因。被截斷但仍有文字的回應會被當成「沒有呼叫」。完全空白的回應算未完成（見 Domain Language）。
-- **不分辨失敗原因。** 額度用完、網路錯誤、provider 拒絕 schema 都是未完成。每次都失敗的題會在每次執行時重送；報告列出未完成的題，由人判斷。
+- **不分辨失敗原因。** 額度用完、網路錯誤、provider 拒絕 schema 都是未完成。每次都失敗的題會在每次執行時重送；報告列出未完成的題，由人判斷。題庫裡相鄰的三題都每次失敗時，停止規則會擋住後面的題。
 - **不防兩個指令同時跑。** 狀態檔沒有鎖。同時跑兩個會重複送請求。
 - **收到回應後、寫入狀態檔前當掉，** 下次會重送那一個請求。
 - **狀態檔只增不減。** 換模型或改題目後，舊的行留在檔案裡，不影響結果。要清掉就刪檔。
@@ -205,6 +205,7 @@ flowchart LR
 - **開始時先讀狀態檔。** 鍵相符的次直接沿用，不送請求。同一個鍵出現多行時以最後一行為準。讀不懂的行略過，各寫一則 Warn。
 - **附加前補換行。** 狀態檔不是以換行結尾時，先寫一個換行再附加。
 - **連續未完成就停。** 這次執行中實際送出的請求，連續 3 個未完成時，停止送出；剩下的次都是未完成。沿用的結果不影響這個計數。兩個變體共用同一個計數。
+- **送出的順序。** 先 `normal`，再 `degraded`。每個變體內分輪送：先送每一題的第 1 次，再送每一題的第 2 次，再送第 3 次；每一輪依題庫的順序。這樣一題每次都失敗時，它的前後都隔著別的題，不會觸發停止規則。
 - **exit code。** 這次要求的所有次都完成時是 0；有任何一次未完成時非 0。
 - **只用這次要求的結果。** 報告與 exit code 只看鍵等於這次要求的某一次的行（目前的 provider、模型、題目、變體、第 1 到 3 次）。其他行不讀。
 
@@ -219,14 +220,25 @@ flowchart LR
 
 ### S-08 什麼改動會重送、什麼不會
 
-- GIVEN 一個已有 1 題 3 次完成結果的狀態檔
+- GIVEN 一個已有 1 題 3 次完成結果的狀態檔，這一題的標註工具是 `review_mr`
 - WHEN 分別在下列改動後各執行一次：題目的 `prompt` 改一個字；某個工具的說明改一個字；模型名稱換成另一個；加上 `-degrade review_mr`
 - THEN 前三種改動下，假 provider 各被呼叫 3 次；
   AND 加上 `-degrade review_mr` 時，假 provider 被呼叫 3 次（只送 degraded 那一輪）；
+  AND 改成加上 `-degrade list_findings` 時，假 provider 被呼叫 0 次（這一題不在 degraded 那一輪）；
   AND 分別只改題目的 `id`、`tool` 或 `args` 的一個值時，假 provider 被呼叫 0 次，而報告的命中數依新的標註計算；
   AND 什麼都不改時，假 provider 被呼叫 0 次
 - Test mapping: `internal/toolselecteval/state_test.go::TestState_WhatInvalidatesResults`
 - Verification command: `go test ./internal/toolselecteval/ -run 'TestState_WhatInvalidatesResults' -count=1`
+
+### S-17 送出的順序；degraded 只送被改工具的題
+
+- GIVEN 3 題、每題 2 次，間隔 0；假 provider 對第 2 題一律回錯誤，其他題回工具呼叫
+- WHEN 執行一次
+- THEN 假 provider 被呼叫 6 次，依序是第 1、2、3 題的第 1 次，再第 1、2、3 題的第 2 次；
+  AND 結果是完成 4 次、未完成 2 次，停止規則沒有觸發；
+  AND 另一次執行：3 題各標註 `review_mr`、`list_findings`、`review_history`，每題 1 次，加上 `-degrade review_mr`，假 provider 一律回工具呼叫時，假 provider 被呼叫 4 次（`normal` 3 次，`degraded` 只有標註 `review_mr` 的那一題 1 次），結果共 4 次
+- Test mapping: `internal/toolselecteval/run_order_test.go::TestRun_FailingQuestionDoesNotBlockOthers`
+- Verification command: `go test ./internal/toolselecteval/ -run 'TestRun_FailingQuestionDoesNotBlockOthers' -count=1`
 
 ### S-09 壞掉的狀態行；不合法的參數；檔案不含 key
 
@@ -280,7 +292,7 @@ flowchart LR
 
 ## REQ-06 鑑別力檢查
 
-給 `-degrade <工具名>` 時，指令跑兩輪：`normal` 與 `degraded:<工具名>`，各自依 REQ-04 沿用已有的結果。報告多一節，只比較「標註工具等於被改的那個工具」的題（6 題、18 次），列出兩輪的嚴格命中率，並依下列順序判定結論：
+給 `-degrade <工具名>` 時，指令跑兩輪：`normal` 送全部的題；`degraded:<工具名>` 只送「標註工具等於被改的那個工具」的題（6 題、18 次）。兩輪各自依 REQ-04 沿用已有的結果。報告多一節，列出這些題在兩輪的嚴格命中率，並依下列順序判定結論：
 
 1. 任何一輪的這些題有未完成的次：`signal: unknown`，寫明還缺幾次。
 2. `normal` 的嚴格命中次數少於 3：`signal: none`，寫明原本的命中率太低，無法比較。
@@ -391,3 +403,4 @@ flowchart LR
 - REQ-06：REFUTED → 修訂。加上 3 次的門檻與「原本命中率太低」的情況。
 - REQ-07：REFUTED → 修訂。檢查 `args` 的型別；檔案大小與未知欄位的限制。
 - 未採納：狀態檔加鎖、記住每題失敗次數、限制 `-report` 的路徑、拒絕 YAML alias、eval 不讀 `.env`、把 `max tokens` 放進識別鍵。前五項列入已知限制或 D5；理由是這是使用者在自己機器上跑的本機工具，輸入檔由使用者自己維護。
+- 2026-12-21 修訂（實作後的整體審查）：REQ-04 加送出的順序；REQ-06 的 `degraded` 一輪只送被改工具的題；S-08 補一個情況；新增 S-17。

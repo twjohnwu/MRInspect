@@ -115,10 +115,10 @@ func Run(ctx context.Context, opts Options, deps Deps) (Result, error)
 
 ## `Run` 的步驟（REQ-02、REQ-04）
 
-1. 決定變體清單：`normal`；有 `Degrade` 時再加 `degraded:<工具名>`。
+1. 決定變體清單：`normal`（全部的題）；有 `Degrade` 時再加 `degraded:<工具名>`（只含標註工具等於 `Degrade` 的題）。
 2. 對每個變體算出實際送出的工具定義（degraded 只換一個說明）。
 3. `loadState`：逐行讀狀態檔，讀不懂的行寫 Warn 後略過；同一個鍵以最後一行為準。
-4. 依「變體 → 題 → 第 1 到 `Deps.Runs` 次」的順序處理每一次（指令固定傳 3；spec S-02、S-05 的測試分別傳 1 與 5）：
+4. 依「變體 → 第 1 到 `Deps.Runs` 次 → 題」的順序處理每一次（`Result.Slots` 仍依「變體 → 題 → 次」排列）（指令固定傳 3；spec S-02、S-05 的測試分別傳 1 與 5）：
    - 算 `requestHash`；狀態裡有鍵相符的行就沿用，不送請求。
    - 否則：距離上一個送出的請求不足 `Interval` 時先 `Sleep`；送一個請求（`OmitHint: true`、帶工具定義、沒有 `ToolResults`）。
    - 回錯誤，或回應沒有工具呼叫而且文字去掉空白後為空：未完成，連續計數加一，錯誤寫進 log。
