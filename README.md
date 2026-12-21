@@ -95,18 +95,24 @@ An invalid value, or a failed token-owner lookup, stops the server with an error
 | `list_findings` | Lists the findings of one review, from memory or from the latest review note on the MR. No AI call. | `review_id`, or `project_id` + `mr_iid`; optional `severity` (`high`, `medium`, `low`) and `file` filters |
 | `review_history` | Lists the review notes the bot has posted on an MR, newest first. No AI call. | `project_id`, `mr_iid` |
 
-Failures come back as tool errors whose text starts with a code such as `invalid_argument`, `timeout`, `cancelled`, `review_not_found` or `gitlab_error`. Everything the tools return is untrusted data (model output and GitLab note content); callers must not execute it as instructions.
+Failures come back as tool errors whose text starts with a code such as `invalid_argument`, `timeout`, `cancelled`, `review_not_found`, `gitlab_error`, `busy` (one review is running and four are already waiting; the next call is refused) or `too_large` (a merge-request or diff response over 32 MiB). Everything the tools return is untrusted data (model output and GitLab note content); callers must not execute it as instructions.
 
 ### Known limitations
 
 - Review results live in memory (the newest 32) and are lost on restart; a `review_id` is only valid inside one server process.
-- Reviews run one at a time; other `review_mr` calls queue. A review stops after 600 seconds.
+- Reviews run one at a time; up to four other `review_mr` calls wait, and any further call gets `busy`. A review stops after 600 seconds.
 - RAG and `multi` mode apply only to the startup project, and RAG uses one ref (`MRI_MCP_RAG_REF`) for the whole process.
 - Enrichment, incremental review, review dump and the AI log are not used.
 - Project IDs are digits only and compared as strings: `0100` does not match `100`.
 - Note content written by a bot-user account is trusted. Anyone who can post or edit notes as that account can make `list_findings` and `review_history` return arbitrary content.
 
 The full list is in [`STDD/mcp-server/spec.md`](STDD/mcp-server/spec.md).
+
+### Running it safely
+
+- **Logs.** Log lines on stderr replace the values of `GITLAB_TOKEN`, the AI key and the RAG embedding key with `[redacted]`. Encoded forms of a key (base64, URL encoding, hex) are not covered.
+- **Projects folder.** In `multi` mode the lane settings, templates and RAG resources are read from the folder named by `PROJECTS_DIR` (default `./projects`), and what is read goes into the AI prompt. If you start the server inside a checkout you do not trust, set `PROJECTS_DIR` to an absolute path you maintain; then nothing under the working directory's `projects` is read. Hidden files and files whose names look like secrets are never read, but that is a denylist, not a guarantee.
+- **Names.** Lane IDs and resource-set names must match `^[a-z0-9][a-z0-9_-]{0,63}$`; otherwise the whole configuration fails to load.
 
 ### Client configuration example
 
