@@ -26,7 +26,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`；`go test ./internal/ai/ ./internal/config/ -count=1` 全綠。
 - Verification command: `go test ./internal/ai/ -run 'TestProvider_SingleAttemptSendsOneRequest' -count=1 -v`
 
-## T3 `[ ]` `S-04` [NEW] `mcpserver.ToolDefinitions`
+## T3 `[x]` `S-04` [NEW] `mcpserver.ToolDefinitions`
 
 - 檔案：`internal/mcpserver/tooldefs.go`（NEW）、`internal/mcpserver/tooldefs_test.go`（NEW）
 - RED：`TestToolDefinitions_NoExternalDeps`（REQ-02 / S-04）：不設任何環境變數，呼叫後得到三個工具，名稱依序是 `list_findings`、`review_history`、`review_mr`；說明非空；輸入 schema 是合法的 JSON 物件。stub：回傳 `nil, nil` 的 `ToolDefinitions` 與 `ToolDefinition` 型別。
