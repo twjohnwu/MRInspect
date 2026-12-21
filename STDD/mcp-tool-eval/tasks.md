@@ -53,7 +53,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`。
 - Verification command: `go test ./internal/toolselecteval/ -run 'TestReport_Numbers|TestReport_IncompleteDoesNotOverwrite|TestReport_DiscriminationVerdicts' -count=1 -v`
 
-## T6 `[ ]` `S-02,S-05` [NEW] `Run`：送請求、間隔、完成的定義、停止規則
+## T6 `[x]` `S-02,S-05` [NEW] `Run`：送請求、間隔、完成的定義、停止規則
 
 - 檔案：`internal/toolselecteval/run.go`（加 `Run`、`Deps`）、`internal/toolselecteval/run_test.go`（NEW）、`internal/toolselecteval/state.go`（加 `requestHash`、`appendRecord`、匯出的 `ToolsHash`）
 - RED：`TestRun_SendsServerToolDefinitions`（REQ-02 / S-02）、`TestRun_PacingNoRetryAndEmptyResponses`（REQ-02 / S-05）。假 provider 實作 `ai.TurnProvider` 並記錄每個請求；時鐘與 `Sleep` 用注入的假函式，`Sleep` 把假時鐘往前推。S-05 另外確認參數文字超過 8 KiB 時，狀態檔那一行的參數長度是 8 KiB。stub：回傳零值的 `Run`。

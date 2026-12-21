@@ -74,6 +74,7 @@ type Deps struct {
     Model        string // cfg.Providers[cfg.AIProvider] 的模型名稱；同時放進每個請求的 Options.Model
     Tools        []mcpserver.ToolDefinition
     Questions    []Question
+    Runs         int // 每題次數；main.go 傳常數 runsPerQuestion，測試傳各情境需要的次數
     StatePath    string
     Now          func() time.Time
     Sleep        func(context.Context, time.Duration) error
@@ -117,7 +118,7 @@ func Run(ctx context.Context, opts Options, deps Deps) (Result, error)
 1. 決定變體清單：`normal`；有 `Degrade` 時再加 `degraded:<工具名>`。
 2. 對每個變體算出實際送出的工具定義（degraded 只換一個說明）。
 3. `loadState`：逐行讀狀態檔，讀不懂的行寫 Warn 後略過；同一個鍵以最後一行為準。
-4. 依「變體 → 題 → 第 1 到 3 次」的順序處理每一次：
+4. 依「變體 → 題 → 第 1 到 `Deps.Runs` 次」的順序處理每一次（指令固定傳 3；spec S-02、S-05 的測試分別傳 1 與 5）：
    - 算 `requestHash`；狀態裡有鍵相符的行就沿用，不送請求。
    - 否則：距離上一個送出的請求不足 `Interval` 時先 `Sleep`；送一個請求（`OmitHint: true`、帶工具定義、沒有 `ToolResults`）。
    - 回錯誤，或回應沒有工具呼叫而且文字去掉空白後為空：未完成，連續計數加一，錯誤寫進 log。
