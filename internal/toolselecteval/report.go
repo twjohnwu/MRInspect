@@ -84,10 +84,24 @@ func BuildReport(header Header, result Result, opts Options) (text string, compl
 	return b.String(), incomplete == 0
 }
 
+// incompletePath is the .incomplete.md sibling of the report path.
+func incompletePath(path string) string {
+	return strings.TrimSuffix(path, filepath.Ext(path)) + incompleteSuffix
+}
+
+// ReportFilePath returns the path WriteReport writes for (path, complete):
+// path itself for a complete report, the .incomplete.md sibling otherwise.
+func ReportFilePath(path string, complete bool) string {
+	if complete {
+		return path
+	}
+	return incompletePath(path)
+}
+
 // WriteReport writes a complete report to path and removes the sibling
 // .incomplete.md; an incomplete one goes only to the .incomplete.md path.
 func WriteReport(path, text string, complete bool) error {
-	sidecar := strings.TrimSuffix(path, filepath.Ext(path)) + incompleteSuffix
+	sidecar := incompletePath(path)
 	if !complete {
 		return writeAtomic(sidecar, text)
 	}

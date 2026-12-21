@@ -92,11 +92,9 @@ func runToolSelectionEval(ctx context.Context, opts toolselecteval.Options, tool
 		log.Error("cannot write report", "error", err)
 		return 1
 	}
-	log.Info("tool-selection report written", "path", opts.ReportPath, "complete", complete, "incomplete_runs", result.Incomplete())
+	log.Info("tool-selection report written", "path", toolselecteval.ReportFilePath(opts.ReportPath, complete), "complete", complete, "incomplete_runs", result.Incomplete())
 
-	// A cancelled run returns only the slots decided so far, so a short
-	// result is never a success even when none of its slots is incomplete.
-	if runErr != nil || result.Incomplete() > 0 || len(result.Slots) < requestedSlots(opts, len(questions)) {
+	if runErr != nil || result.Incomplete() > 0 {
 		return 1
 	}
 	return 0
@@ -112,14 +110,4 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
-}
-
-// requestedSlots is the number of runs a complete invocation covers: the
-// normal variant, plus the degraded one when requested.
-func requestedSlots(opts toolselecteval.Options, questions int) int {
-	variants := 1
-	if opts.Degrade != "" {
-		variants = 2
-	}
-	return variants * questions * toolRunsPerQuestion
 }

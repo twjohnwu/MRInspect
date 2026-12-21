@@ -90,7 +90,11 @@ func main() {
 			os.Exit(1)
 		}
 		if isToolsRun {
-			os.Exit(runToolSelectionEval(ctx, toolOpts, toolDefs))
+			// Ctrl-C cancels the run so the incomplete report is still written.
+			toolsCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+			code := runToolSelectionEval(toolsCtx, toolOpts, toolDefs)
+			stop()
+			os.Exit(code)
 		}
 		flags := flag.NewFlagSet("eval", flag.ContinueOnError)
 		fixturesDir := flags.String("fixtures", "eval/fixtures", "directory containing evaluation fixtures")

@@ -96,34 +96,30 @@ func (r *runner) stored(v variant, q Question, run int) (Record, bool) {
 
 // Run sends every requested run of every question to the model. Each slot
 // gets exactly one request: nothing is retried, and tool calls are never
-// executed. A cancelled ctx stops the run and returns ctx's error together
-// with the slots decided so far.
+// executed. The result always holds one slot per requested run. A cancelled
+// ctx or a failed state write stops sending: the error is returned, slots
+// with a stored result are still reused and every other slot is incomplete.
 func Run(ctx context.Context, opts Options, deps Deps) (Result, error) {
 	r := &runner{opts: opts, deps: deps, state: loadState(deps.StatePath, deps.Log)}
 	var res Result
+	var stopErr error
 	for _, v := range variants(opts, deps.Tools) {
 		for _, q := range deps.Questions {
 			for run := 1; run <= deps.Runs; run++ {
 				slot := Slot{Variant: v.name, Question: q, Run: run}
-				if err := ctx.Err(); err != nil {
-					res.Slots = append(res.Slots, slot)
-					return res, err
+				if stopErr == nil {
+					stopErr = ctx.Err()
 				}
 				if rec, ok := r.stored(v, q, run); ok {
 					slot.Record = &rec
-				} else if r.consecutive < stopAfterConsecutive {
-					rec, err := r.attempt(ctx, v, q, run)
-					slot.Record = rec
-					if err != nil {
-						res.Slots = append(res.Slots, slot)
-						return res, err
-					}
+				} else if stopErr == nil && r.consecutive < stopAfterConsecutive {
+					slot.Record, stopErr = r.attempt(ctx, v, q, run)
 				}
 				res.Slots = append(res.Slots, slot)
 			}
 		}
 	}
-	return res, nil
+	return res, stopErr
 }
 
 // variants lists the rounds to run: normal, then degraded when requested.
@@ -144,7 +140,7 @@ func variants(opts Options, tools []mcpserver.ToolDefinition) []variant {
 
 // attempt sends one request and returns the record when the run completed,
 // nil when it did not. The error is non-nil when ctx ended or the record
-// could not be written.
+// could not be written; a record that was not saved is not returned.
 func (r *runner) attempt(ctx context.Context, v variant, q Question, run int) (*Record, error) {
 	if err := r.pace(ctx); err != nil {
 		return nil, err
@@ -174,8 +170,10 @@ func (r *runner) attempt(ctx context.Context, v variant, q Question, run int) (*
 	}
 	rec := r.record(v, q, run, res)
 	r.consecutive = 0
-	// The record stays valid in memory even when persisting it fails.
-	return &rec, appendRecord(r.deps.StatePath, rec)
+	if err := appendRecord(r.deps.StatePath, rec); err != nil {
+		return nil, err
+	}
+	return &rec, nil
 }
 
 // pace waits until Interval has passed since the previous sent request.
