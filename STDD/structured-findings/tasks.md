@@ -90,7 +90,7 @@ language: zh-TW
 
 ## Manual verification checklist
 
-- [ ] `S-11` [MANUAL] 真實模型下的 JSON 產出率與一致性：本 change 之後跑一次 `./bin/mrinspect eval --fixtures eval/fixtures --modes single,reflect --report /tmp/sf-eval.md`，依 spec S-11 記錄 8 次執行的 `available`、`reason`、`count` 與表格列數是否相同。
+- [x] `S-11` [MANUAL] 真實模型下的 JSON 產出率與一致性：本 change 之後跑一次 `./bin/mrinspect eval --fixtures eval/fixtures --modes single,reflect --report /tmp/sf-eval.md`，依 spec S-11 記錄 8 次執行的 `available`、`reason`、`count` 與表格列數是否相同。 結果（2026-12-19，`gemini-3.6-flash`）：8 次 `available=true`；`count` 為 0、0、1、1、0、0、0、0，與表格列數全部相同；章節結構 8 次都在，其中 04 的 reflect 在 Details 下沒有 High、Medium、Low 小標題。
   - 原因：需要 AI key 與真實模型，輸出不固定，本機測試無法自動化。
 
 ## Task 依賴
@@ -117,5 +117,5 @@ flowchart LR
 - [ ] S-06 → T4
 - [ ] S-07 → T5
 - [ ] S-08、S-09、S-10 → T6
-- [ ] S-11 → Manual verification checklist
+- [x] S-11 → Manual verification checklist
 - [ ] 文件 → T7；全套 gate → T8
