@@ -35,7 +35,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`；`go test ./internal/mcpserver/ -count=1` 全綠。
 - Verification command: `go test ./internal/mcpserver/ -run 'TestToolDefinitions_NoExternalDeps' -count=1 -v`
 
-## T4 `[ ]` `S-06` [NEW] 計分
+## T4 `[x]` `S-06` [NEW] 計分
 
 - 檔案：`internal/toolselecteval/score.go`（NEW）、`internal/toolselecteval/score_test.go`（NEW）、`internal/toolselecteval/prompts.go`（NEW，只放 `Question` 型別）、`internal/toolselecteval/state.go`（NEW，只放 `Record` 型別與它的 json tag）
 - RED：`TestScore_DecisionTable`（REQ-03 / S-06）：spec S-06 列出的十二種情況，表格式測試。stub：回傳零值的 `Score`。
