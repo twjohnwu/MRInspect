@@ -89,7 +89,7 @@ language: zh-TW
 - Spec re-check：`/stdd-lint`；`make build` 成功；`CI=true ./bin/mrinspect eval -tools` 以非 0 結束且沒有送出請求。接線後的 exit code、不寫對話紀錄檔兩點沒有自動測試（沒有可以把 provider 指向本機的設定），由 S-15 的手動執行確認。
 - Verification command: `go test ./internal/toolselecteval/ -run 'TestOptions_FlagRules' -count=1 -v`
 
-## T10 `[ ]` [INFRA] 文件與全套 gate
+## T10 `[x]` [INFRA] 文件與全套 gate
 
 - 原因：文件與整體檢查，沒有對應的 scenario。
 - 檔案：`eval/README.md`（加一節說明 `mrinspect eval -tools`：三個旗標、狀態檔位置、未完成報告的檔名、免費額度下的跑法、怎麼讀 `signal`）、`README.md`（在現有提到 eval 的那一段之後加一行連到 `eval/README.md`）
