@@ -20,7 +20,8 @@ type Slot struct {
 }
 
 // Result covers every run the invocation asked for, ordered by
-// variant, then question, then run.
+// variant, then question, then run. The degraded variant holds only the
+// questions labelled with the degraded tool.
 type Result struct {
 	Slots []Slot
 }
@@ -64,10 +65,12 @@ const (
 		"If no tool is needed, answer directly."
 )
 
-// variant is one round of the eval: a name and the tool definitions sent.
+// variant is one round of the eval: a name, the tool definitions sent and the
+// questions asked.
 type variant struct {
-	name  string
-	tools []mcpserver.ToolDefinition
+	name      string
+	tools     []mcpserver.ToolDefinition
+	questions []Question
 }
 
 // runner holds the state shared by every request of one Run call.
@@ -94,7 +97,8 @@ func (r *runner) stored(v variant, q Question, run int) (Record, bool) {
 	return rec, ok
 }
 
-// Run sends every requested run of every question to the model. Each slot
+// Run sends every requested run of every question to the model, round by
+// round within each variant. Each slot
 // gets exactly one request: nothing is retried, and tool calls are never
 // executed. The result always holds one slot per requested run. A cancelled
 // ctx or a failed state write stops sending: the error is returned, slots
@@ -103,10 +107,14 @@ func Run(ctx context.Context, opts Options, deps Deps) (Result, error) {
 	r := &runner{opts: opts, deps: deps, state: loadState(deps.StatePath, deps.Log)}
 	var res Result
 	var stopErr error
-	for _, v := range variants(opts, deps.Tools) {
-		for _, q := range deps.Questions {
-			for run := 1; run <= deps.Runs; run++ {
-				slot := Slot{Variant: v.name, Question: q, Run: run}
+	for _, v := range variants(opts, deps.Tools, deps.Questions) {
+		// Requests go out round by round (run 1 of every question, then
+		// run 2, ...); the slots keep the question-then-run order.
+		slots := make([]Slot, len(v.questions)*deps.Runs)
+		for run := 1; run <= deps.Runs; run++ {
+			for qi, q := range v.questions {
+				slot := &slots[qi*deps.Runs+run-1]
+				*slot = Slot{Variant: v.name, Question: q, Run: run}
 				if stopErr == nil {
 					stopErr = ctx.Err()
 				}
@@ -115,18 +123,25 @@ func Run(ctx context.Context, opts Options, deps Deps) (Result, error) {
 				} else if stopErr == nil && r.consecutive < stopAfterConsecutive {
 					slot.Record, stopErr = r.attempt(ctx, v, q, run)
 				}
-				res.Slots = append(res.Slots, slot)
 			}
 		}
+		res.Slots = append(res.Slots, slots...)
 	}
 	return res, stopErr
 }
 
-// variants lists the rounds to run: normal, then degraded when requested.
-func variants(opts Options, tools []mcpserver.ToolDefinition) []variant {
-	vs := []variant{{name: normalVariant, tools: tools}}
+// variants lists the rounds to run: normal with every question, then, when
+// requested, degraded with only the questions labelled with the degraded tool.
+func variants(opts Options, tools []mcpserver.ToolDefinition, questions []Question) []variant {
+	vs := []variant{{name: normalVariant, tools: tools, questions: questions}}
 	if opts.Degrade == "" {
 		return vs
+	}
+	var labelled []Question
+	for _, q := range questions {
+		if q.Tool == opts.Degrade {
+			labelled = append(labelled, q)
+		}
 	}
 	degraded := make([]mcpserver.ToolDefinition, len(tools))
 	copy(degraded, tools)
@@ -135,7 +150,7 @@ func variants(opts Options, tools []mcpserver.ToolDefinition) []variant {
 			degraded[i].Description = degradedDescription
 		}
 	}
-	return append(vs, variant{name: degradedPrefix + opts.Degrade, tools: degraded})
+	return append(vs, variant{name: degradedPrefix + opts.Degrade, tools: degraded, questions: labelled})
 }
 
 // attempt sends one request and returns the record when the run completed,

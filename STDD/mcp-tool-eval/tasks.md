@@ -96,7 +96,7 @@ language: zh-TW
 - 內容：文件用英文，比照兩個檔案現有的寫法。不寫任何真實的專案、主機或人名。
 - Verification command: `make build && make test && make lint-lane-ids && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --max-issues-per-linter=0 --max-same-issues=0 && make vuln`
 
-## T11 `[ ]` `S-17` [MODIFY] 送出的順序與 degraded 的範圍
+## T11 `[x]` `S-17` [MODIFY] 送出的順序與 degraded 的範圍
 
 - 檔案：`internal/toolselecteval/run.go::Run`（送出的順序；degraded 只含被改工具的題）、`internal/toolselecteval/run_order_test.go`（NEW）、`internal/toolselecteval/state_test.go::TestState_WhatInvalidatesResults`（依修訂後的 S-08 補一個情況）、`eval/README.md`（請求數）
 - RED：`TestRun_FailingQuestionDoesNotBlockOthers`（REQ-04、REQ-06 / S-17）；在 `TestState_WhatInvalidatesResults` 補「`-degrade` 指到別的工具時呼叫 0 次」（REQ-06 / S-08）。

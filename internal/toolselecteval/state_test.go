@@ -142,6 +142,7 @@ func TestState_WhatInvalidatesResults(t *testing.T) {
 		}, 3, nil},
 		{"model changed", func(d *Deps, _ *Options) { d.Model = "other-model" }, 3, nil},
 		{"degrade review_mr", func(_ *Deps, o *Options) { o.Degrade = "review_mr" }, 3, nil},
+		{"degrade list_findings", func(_ *Deps, o *Options) { o.Degrade = "list_findings" }, 0, nil},
 		{"question id changed", func(d *Deps, _ *Options) {
 			d.Questions = []Question{withQuestion(baseQ, func(q *Question) { q.ID = "q1-renamed" })}
 		}, 0, func(t *testing.T, report string) {

@@ -78,11 +78,14 @@ needed: the command never calls GitLab.
 ### Cost and pacing
 
 A run without `-degrade` is 24 questions x 3 runs = 72 requests; with
-`-degrade` it is 144 (a second variant of the same size). The run waits at
-least `-interval` between two sent requests. Nothing is retried. After 3
-consecutive failed requests (an error or an empty reply) the run stops sending;
-runs that already have a stored result are still used, and the rest count as
-unfinished.
+`-degrade` it is 90 (the degraded round sends only the 6 questions labelled
+with that tool, 6 x 3 = 18 requests). The run waits at least `-interval`
+between two sent requests. Nothing is retried. After 3 consecutive failed
+requests (an error or an empty reply) the run stops sending; runs that already
+have a stored result are still used, and the rest count as unfinished.
+Requests go out round by round (run 1 of every question, then run 2, then
+run 3), so one question that always fails no longer stops the run; three
+neighbouring always-failing questions still would.
 
 Every completed run is appended to the state file, and a later run sends only
 what is missing. On a small daily quota, repeat the same command on later days

@@ -113,7 +113,8 @@ func TestRun_SendsServerToolDefinitions(t *testing.T) {
 		{result: toolCall("review_mr", `{"mr_iid":1}`)},
 		{result: toolCall("review_mr", `{"mr_iid":1}`)},
 	}}
-	qs := []Question{{ID: "q1", Lang: "en", Prompt: "Review merge request 1", Tool: "review_mr"}}
+	// The degraded round only sends questions labelled with the degraded tool.
+	qs := []Question{{ID: "q1", Lang: "en", Prompt: "Review merge request 1", Tool: "review_history"}}
 	deps, _ := newRunDeps(t, prov, tools, qs, 1)
 	opts := Options{Degrade: "review_history", Interval: 13 * time.Second}
 
