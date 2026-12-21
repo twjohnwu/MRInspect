@@ -8,7 +8,7 @@ language: zh-TW
 
 所有測試指令全機同時只跑一個（go test、build、lint、docker 都算）。測試一律用假的 provider 與假的憑證，不送任何真實請求。非測試程式不得出現 `.ID == "`（`make lint-lane-ids` 會擋）。
 
-## T1 `[ ]` `S-03` [MODIFY] `OmitHint`：三個 provider 可以不加提示句
+## T1 `[x]` `S-03` [MODIFY] `OmitHint`：三個 provider 可以不加提示句
 
 - 檔案：`internal/ai/turn.go`（`TurnRequest`）、`internal/ai/anthropic.go`（`GenerateTurn`）、`internal/ai/gemini.go`（`GenerateTurn`）、`internal/ai/openai.go`（`GenerateTurn`）、`internal/ai/turn_test.go`（加測試）
 - RED：`TestTurn_OmitHint`（REQ-02 / S-03）：沿用同檔既有三個 provider 的測試伺服器寫法，各送兩個帶工具定義的第一輪請求。`OmitHint=true` 時請求內容不含 `HintSentence`；不設時 prompt 以 `HintSentence` 結尾。stub：`TurnRequest` 加上 `OmitHint bool` 欄位，provider 尚未讀它。

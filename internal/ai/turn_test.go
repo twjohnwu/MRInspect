@@ -904,3 +904,81 @@ func TestNewProvider_StoreFollowsRemoteState(t *testing.T) {
 		}
 	})
 }
+
+// TestTurn_OmitHint verifies REQ-02 / S-03: OmitHint=true keeps HintSentence
+// out of the request body for every provider; the default keeps it as the
+// prompt's suffix.
+func TestTurn_OmitHint(t *testing.T) {
+	providerConfig := config.ProviderConfig{Model: "test-model", MaxTokens: 32}
+	hintedPrompt := `review\n\n` + HintSentence + `"`
+
+	cases := []struct {
+		name      string
+		responses []string
+		newTurner func(t *testing.T, serverURL string, client *http.Client) TurnProvider
+	}{
+		{
+			name: "openai",
+			responses: []string{
+				`{"id":"resp_1","output":[{"type":"function_call","call_id":"call_1","name":"repo_search","arguments":"{\"query\":\"a\"}"}],"usage":{"input_tokens":1,"output_tokens":1}}`,
+				`{"id":"resp_2","output":[{"type":"function_call","call_id":"call_2","name":"repo_search","arguments":"{\"query\":\"a\"}"}],"usage":{"input_tokens":1,"output_tokens":1}}`,
+			},
+			newTurner: func(t *testing.T, serverURL string, client *http.Client) TurnProvider {
+				return NewOpenAIProvider("test-key", providerConfig, newTurnTestLogger(t),
+					WithOpenAIBaseURL(serverURL), WithOpenAIHTTPClient(client))
+			},
+		},
+		{
+			name: "anthropic",
+			responses: []string{
+				`{"id":"msg_1","type":"message","role":"assistant","model":"claude-test","content":[{"type":"tool_use","id":"toolu_1","name":"repo_search","input":{"query":"a"}}],"stop_reason":"tool_use","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}`,
+				`{"id":"msg_2","type":"message","role":"assistant","model":"claude-test","content":[{"type":"tool_use","id":"toolu_2","name":"repo_search","input":{"query":"a"}}],"stop_reason":"tool_use","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}`,
+			},
+			newTurner: func(t *testing.T, serverURL string, client *http.Client) TurnProvider {
+				return NewAnthropicProvider("test-key", providerConfig, newTurnTestLogger(t),
+					WithAnthropicBaseURL(serverURL), WithAnthropicHTTPClient(client))
+			},
+		},
+		{
+			name: "gemini",
+			responses: []string{
+				`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"repo_search","args":{"query":"a"}},"thoughtSignature":"c2ln"}]}}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1}}`,
+				`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"repo_search","args":{"query":"a"}},"thoughtSignature":"c2ln"}]}}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1}}`,
+			},
+			newTurner: func(t *testing.T, serverURL string, client *http.Client) TurnProvider {
+				provider, err := NewGeminiProvider(context.Background(), "test-key", providerConfig, newTurnTestLogger(t),
+					WithGeminiBaseURL(serverURL), WithGeminiHTTPClient(client))
+				if err != nil {
+					t.Fatalf("NewGeminiProvider: %v", err)
+				}
+				return provider
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server, requestBodies := newTurnTestServer(t, tc.responses)
+			defer server.Close()
+			provider := tc.newTurner(t, server.URL, server.Client())
+
+			for _, omit := range []bool{true, false} {
+				if _, err := provider.GenerateTurn(context.Background(),
+					TurnRequest{Prompt: "review", Tools: turnToolSpecs, OmitHint: omit}); err != nil {
+					t.Fatalf("GenerateTurn(OmitHint=%v): %v", omit, err)
+				}
+			}
+
+			bodies := *requestBodies
+			if len(bodies) != 2 {
+				t.Fatalf("captured requests: want 2, got %d", len(bodies))
+			}
+			if strings.Contains(string(bodies[0]), HintSentence) {
+				t.Errorf("OmitHint=true: request body must not contain HintSentence, got %s", bodies[0])
+			}
+			if !strings.Contains(string(bodies[1]), hintedPrompt) {
+				t.Errorf("OmitHint=false: prompt must end with HintSentence, got %s", bodies[1])
+			}
+		})
+	}
+}

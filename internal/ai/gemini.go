@@ -166,7 +166,7 @@ func (p *GeminiProvider) GenerateTurn(ctx context.Context, req TurnRequest) (Tur
 		parts = append(parts, genai.NewPartFromText(UntrustedFrame))
 		contents = append(append([]*genai.Content{}, history.contents...), genai.NewContentFromParts(parts, genai.RoleUser))
 	} else {
-		contents = []*genai.Content{genai.NewContentFromText(req.Prompt+"\n\n"+HintSentence, genai.RoleUser)}
+		contents = []*genai.Content{genai.NewContentFromText(turnOnePrompt(req), genai.RoleUser)}
 	}
 
 	start := time.Now()

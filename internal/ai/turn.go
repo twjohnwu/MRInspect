@@ -57,6 +57,16 @@ type TurnRequest struct {
 	Continuation *Continuation
 	ToolResults  []ToolResult
 	Options      GenerateOptions
+	// OmitHint, when true, sends the turn-1 prompt without the appended HintSentence.
+	OmitHint bool
+}
+
+// turnOnePrompt returns the turn-1 prompt, with HintSentence appended unless req.OmitHint is set.
+func turnOnePrompt(req TurnRequest) string {
+	if req.OmitHint {
+		return req.Prompt
+	}
+	return req.Prompt + "\n\n" + HintSentence
 }
 
 type TurnResult struct {

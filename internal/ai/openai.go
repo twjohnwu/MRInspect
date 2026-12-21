@@ -165,7 +165,7 @@ func (p *OpenAIProvider) GenerateTurn(ctx context.Context, req TurnRequest) (Tur
 		} else {
 			inputItem := map[string]any{
 				"role":    "user",
-				"content": req.Prompt + "\n\n" + HintSentence,
+				"content": turnOnePrompt(req),
 			}
 			input = append(input, inputItem)
 		}

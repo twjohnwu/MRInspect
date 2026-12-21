@@ -104,7 +104,7 @@ func (p *AnthropicProvider) GenerateTurn(ctx context.Context, req TurnRequest) (
 		messagesSentThisTurn = append(append([]anthropic.MessageParam{}, history.messages...), toolResultMessage)
 		messages = messagesSentThisTurn
 	} else {
-		userMessage := anthropic.NewUserMessage(anthropic.NewTextBlock(req.Prompt + "\n\n" + HintSentence))
+		userMessage := anthropic.NewUserMessage(anthropic.NewTextBlock(turnOnePrompt(req)))
 		messagesSentThisTurn = []anthropic.MessageParam{userMessage}
 		messages = messagesSentThisTurn
 	}
