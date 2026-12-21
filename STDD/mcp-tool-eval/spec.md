@@ -1,7 +1,7 @@
 ---
 status: approved
 approved_date: 2026-12-21
-approved_fingerprint: 1e76b03fc0768f1fbcd766b387852e1a9ed8627ebbd74771e66961097016d66f
+approved_fingerprint: dc47248b164032a169caa10c0130afe5c35dd63ee79c6dc266e37af93fadc11b
 design_ux_fingerprint: null
 language: zh-TW
 ---
@@ -100,7 +100,7 @@ flowchart LR
 - **請求內容。** 每個請求由三部分組成：固定的英文引言（說明可以使用下列工具，不需要工具時直接回答）、題目的請求文字、工具定義。引言是程式裡的常數。
 - **不加審查用的提示句。** provider 目前會在第一輪 prompt 結尾加一句要模型完成審查的提示句。請求型別新增一個欄位 `OmitHint`；為 true 時三個 provider 都不加這一句。欄位的零值維持現行行為，enrichment 路徑不設它。本指令的每個請求都設為 true。
 - **只送一次。** 拿到回應後不執行工具，不送第二個請求。
-- **不重試。** 本指令把 provider 的嘗試次數設為 1：一次就是一個 HTTP 請求。
+- **不重試。** 本指令把 provider 的嘗試次數設為 1，並關閉 Anthropic SDK 內建的重試：一次就是一個 HTTP 請求。其他指令的重試行為不變。
 - **間隔。** 兩個送出的請求之間至少間隔 `-interval`。沿用狀態檔結果而沒送出的次不需要等。
 - **結果的形式。** 回應含工具呼叫時，取第一個呼叫的工具名稱與參數，並記下呼叫的總數。回應沒有工具呼叫但有非空白文字時，結果是「沒有呼叫」。兩者都沒有時，這一次是未完成。
 - **degraded 變體。** 只把指定工具的說明換成固定文字 `A tool.`；名稱、schema 與其他工具不變。
@@ -137,14 +137,24 @@ flowchart LR
 
 ### S-05 間隔、不重試、空白回應
 
-- GIVEN 一個可控時鐘；假 provider 的第 1 個回應是工具呼叫，第 2 個回應沒有工具呼叫也沒有文字，第 3 個回應只有空白字元，第 4 個回錯誤，第 5 個回文字
+- GIVEN 一個可控時鐘；假 provider 的第 1 個回應是工具呼叫，第 2 個回應沒有工具呼叫也沒有文字，第 3 個回應只有空白字元，第 4 個回文字，第 5 個回錯誤
 - WHEN 以間隔 13 秒跑 5 次
 - THEN 假 provider 被呼叫 5 次，沒有任何一次被重送；
   AND 相鄰兩個請求的送出時間至少相差 13 秒；
-  AND 第 1 與第 5 次是完成，第 2、3、4 次是未完成；
+  AND 第 1 與第 4 次是完成，第 2、3、5 次是未完成；
   AND 狀態檔只有 2 行
 - Test mapping: `internal/toolselecteval/run_test.go::TestRun_PacingNoRetryAndEmptyResponses`
 - Verification command: `go test ./internal/toolselecteval/ -run 'TestRun_PacingNoRetryAndEmptyResponses' -count=1`
+
+### S-16 關閉重試後，一次只有一個 HTTP 請求
+
+- GIVEN 三個 provider 各接一個每次都回 429 的測試伺服器；設定為「嘗試 1 次、關閉 SDK 重試」
+- WHEN 各送一個請求
+- THEN 三個 provider 都回錯誤；
+  AND 每個測試伺服器恰好收到 1 個請求；
+  AND 沒有這個設定時，Anthropic 的測試伺服器收到的請求數與本 change 之前相同（多於 1 個）
+- Test mapping: `internal/ai/single_attempt_test.go::TestProvider_SingleAttemptSendsOneRequest`
+- Verification command: `go test ./internal/ai/ -run 'TestProvider_SingleAttemptSendsOneRequest' -count=1`
 
 ## REQ-03 計分
 
@@ -371,10 +381,10 @@ flowchart LR
 
 ## Adjudications
 
-一輪三席抗辯（正確性、失敗模式、精簡），三席都判 REFUTED，本稿為修訂後的版本。修訂未再送審。
+一輪三席抗辯（正確性、失敗模式、精簡），三席都判 REFUTED，本稿為修訂後的版本。修訂未再送審。計畫階段的獨立審查另外找出兩點並已修正：S-05 的回應順序與停止規則衝突；Anthropic SDK 自己會重試。
 
 - REQ-01：REFUTED → 修訂。五個旗標減為三個；刪除「provider 不支援工具呼叫」的規則（不可能觸發）；修正不存在的 `AI_MODEL`。
-- REQ-02：REFUTED → 修訂。指名 `OmitHint` 欄位並在三個 provider 的真實請求上驗證（S-03）；加上不重試、請求間隔、空白回應算未完成（S-05）；取得工具定義的函式不得依賴 GitLab 或 AI（S-04）；不寫對話紀錄與 metrics。
+- REQ-02：REFUTED → 修訂。指名 `OmitHint` 欄位並在三個 provider 的真實請求上驗證（S-03）；加上不重試（含 Anthropic SDK 內建的重試，S-16）、請求間隔、空白回應算未完成（S-05）；取得工具定義的函式不得依賴 GitLab 或 AI（S-04）；不寫對話紀錄與 metrics。
 - REQ-03：REFUTED → 修訂。數字以數值比較；計分移到產生報告時。
 - REQ-04：REFUTED → 修訂。識別鍵只含模型實際收到的內容；定義雜湊的算法；參數存原始文字；附加前補換行；重複的鍵以最後一行為準；未完成包含沒送出的次；S-07 改成 3 題才測得出停止規則。
 - REQ-05：REFUTED → 修訂。未完成的報告寫到另一個檔；模型回傳的工具名稱只以固定詞彙呈現；刪除語言分組表；「不一致」併入逐題表；指明各節涵蓋的變體。
