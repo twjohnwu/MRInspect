@@ -48,7 +48,7 @@ flowchart LR
   - 測試：`internal/qualityeval/score_test.go::TestScore_MatchTable`
   - 驗證：`go test ./internal/qualityeval/ -run 'TestScore_MatchTable' -count=1`
 
-- [ ] `S-02,S-03,S-10` [NEW] 一次審查、完成的判定、間隔
+- [x] `S-02,S-03,S-10` [NEW] 一次審查、完成的判定、間隔
   - 新增 `internal/qualityeval/review.go`，對外提供「跑一次審查」的函式；這三個測試直接呼叫它，不經過 `Run`。
   - 測試：`internal/qualityeval/run_test.go::TestRun_ReviewsThroughToolWithCaseData`、`::TestRun_CompletionRules`、`::TestRun_PacesEveryProviderRequest`
   - 驗證：`go test ./internal/qualityeval/ -run 'TestRun_ReviewsThroughToolWithCaseData|TestRun_CompletionRules|TestRun_PacesEveryProviderRequest' -count=1`
@@ -65,7 +65,7 @@ flowchart LR
 
 - [ ] `T9` [INFRA] 接進 `eval` 子指令、文件、整體檢查
   - 理由：接線與文件；行為已由前面各任務的情境涵蓋，這裡只確認整體建置與檢查都過。
-  - 內容：新增 `cmd/mrinspect/evalquality.go`，在 `cmd/mrinspect/main.go` 的 `eval` 分支加上 `-quality`；`eval/README.md` 加一節；`README.md` 加一行；`.gitignore` 確認涵蓋 `.mrinspect-eval/` 與 `eval/*.incomplete.md`。
+  - 內容：新增 `cmd/mrinspect/evalquality.go`，建 provider 之前先把 `API.RetryAttempts` 設成 1、關掉 SDK 重試、清空對話紀錄目錄（比照 `cmd/mrinspect/evaltools.go`），並有測試確認；在 `cmd/mrinspect/main.go` 的 `eval` 分支加上 `-quality`；`eval/README.md` 加一節；`README.md` 加一行；`.gitignore` 確認涵蓋 `.mrinspect-eval/` 與 `eval/*.incomplete.md`。
   - 驗證：`make build && env -u GEMINI_MODEL -u MRI_RAG_SOURCE -u MRI_RAG_STORE -u MRI_AI_LOG_DIR -u MRI_RAG_EMBEDDINGS -u MRI_EMBED_PROVIDER -u MRI_RAG_EMBED_KEY make test && make lint-lane-ids && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --max-issues-per-linter=0 --max-same-issues=0 && make vuln`
 
 ## Manual verification checklist
