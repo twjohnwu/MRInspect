@@ -43,7 +43,7 @@ flowchart LR
   - 測試：`internal/qualityeval/cases_test.go::TestCases_ShippedSetComposition`
   - 驗證：`go test ./internal/qualityeval/ -run 'TestCases_ShippedSetComposition' -count=1`
 
-- [ ] `S-04` [NEW] 比對與計分
+- [x] `S-04` [NEW] 比對與計分
   - 新增 `internal/qualityeval/score.go`。
   - 測試：`internal/qualityeval/score_test.go::TestScore_MatchTable`
   - 驗證：`go test ./internal/qualityeval/ -run 'TestScore_MatchTable' -count=1`
