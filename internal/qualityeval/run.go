@@ -114,6 +114,8 @@ func Run(ctx context.Context, deps RunDeps, cases []Case, modes []string) (RunRe
 		inputs[i] = inputHash(c, deps.Settings, projects)
 	}
 
+	logReuse(deps, state, cases, inputs, modes)
+
 	r := &runner{deps: deps, state: state}
 	var res RunResult
 	for _, mode := range modes {
@@ -128,6 +130,45 @@ func Run(ctx context.Context, deps RunDeps, cases []Case, modes []string) (RunRe
 	}
 	res.Stopped = r.stopped
 	return res, r.err
+}
+
+// logReuse says before the first review how many of the requested slots are
+// stored and how many are left to send. It also warns when a slot to be sent has
+// a stored result whose input hash differs. It changes nothing about what is
+// reused. inputs holds the input hash of each case.
+func logReuse(deps RunDeps, state map[stateKey]record, cases []Case, inputs, modes []string) {
+	type slotID struct {
+		mode, caseID string
+		run          int
+	}
+	requested := len(modes) * len(cases) * deps.Runs
+	missing := map[slotID]bool{}
+	for _, mode := range modes {
+		for i, c := range cases {
+			for run := 1; run <= deps.Runs; run++ {
+				key := stateKey{provider: deps.Provider, model: deps.Model, mode: mode, input: inputs[i], run: run}
+				if _, ok := state[key]; !ok {
+					missing[slotID{mode, c.ID, run}] = true
+				}
+			}
+		}
+	}
+	deps.Logger.Info("quality reviews planned",
+		"requested", requested, "reused", requested-len(missing), "to_send", len(missing))
+
+	// A record of a missing slot under this provider and model can only differ
+	// in its input. One left behind by a slot that has since been stored again
+	// is not counted.
+	stale := 0
+	for key, rec := range state {
+		if key.provider == deps.Provider && key.model == deps.Model && missing[slotID{key.mode, rec.Case, key.run}] {
+			stale++
+		}
+	}
+	if stale > 0 {
+		deps.Logger.Warn("stored quality results do not match the current inputs; their reviews will be sent again",
+			"records", stale, "changed", "settings, case content, or files under the projects directory")
+	}
 }
 
 // slot fills the slot of c under key: from the state file when it is stored

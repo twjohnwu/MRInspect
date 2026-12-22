@@ -196,6 +196,28 @@ unchanged:
 Changing the labels (`kind`, `pairs_with`, `regions`) sends nothing: stored
 findings are scored again each time.
 
+An edit under the projects folder between two days therefore makes the stored
+results unusable, and every review is sent again, unless it touches only files
+or folders whose name starts with a dot: those are not counted. Leave the folder
+alone until the run exits 0.
+
+The command logs JSON lines that show this. Before the first review:
+
+- `"level":"INFO","msg":"quality reviews planned"` with `requested`, `reused`
+  and `to_send`, counted in reviews, not requests.
+- `"level":"WARN","msg":"stored quality results do not match the current inputs; their reviews will be sent again"`
+  with `records` and `changed`, when a review to be sent has a stored result
+  made from other settings, case content or projects files. `records` is the
+  number of stored records that no longer match; the line states what is
+  planned, not what has been sent.
+
+During the run, each provider request that returns an error logs
+`"level":"WARN","msg":"quality provider request failed"` with `request` (the
+number of the request in this invocation) and `error` (the provider's error,
+with the configured credentials redacted). `error` is the first line of the
+provider's error, at most 200 bytes, followed by ` …(truncated)` when anything
+was cut. The error text is not written to the state file or the report.
+
 ### Files and exit code
 
 When every review is complete, the run writes `eval/QUALITY.md` and exits 0.
@@ -261,6 +283,11 @@ the labelled range; the severity does not matter.
 - `mrinspect eval -retrieval [-store PATH] [-report PATH]` — runs the
   offline retrieval check; requires a store built from the current corpus,
   so run `mrinspect index` first.
+- `mrinspect eval -tools [-degrade TOOL] [-interval DURATION] [-report PATH]` —
+  runs the tool-selection check and writes `-report` (default `eval/TOOLS.md`).
+- `mrinspect eval -quality [-modes LIST] [-interval DURATION] [-report PATH]` —
+  runs the review-quality check and writes `-report` (default
+  `eval/QUALITY.md`); default mode is `single`.
 
 In practice, the generation quota (free tier) fits roughly six mode-runs per
 day, so fixtures get split across days: e.g. `-fixtures` pointed at a subset

@@ -442,3 +442,160 @@ func TestQualityEval_RefusesOtherEvals(t *testing.T) {
 		})
 	}
 }
+
+// TestQualityEval_FailedRequestCauseIsLogged has one request fail with an error
+// that holds the provider key: the cause reaches the log, redacted, and neither
+// the state file nor the report.
+func TestQualityEval_FailedRequestCauseIsLogged(t *testing.T) {
+	f := newQualityFixture(t)
+	f.reply = func(n int) (string, error) {
+		if n == 2 {
+			return "", errors.New("daily quota used up for key " + qualityFakeAIKey)
+		}
+		return qualityReply, nil
+	}
+	if code := f.run(t.Context()); code == 0 {
+		t.Error("exit code = 0, want non-zero")
+	}
+
+	out := fmt.Sprint(f.deps.stdout)
+	const warn = `"level":"WARN","msg":"quality provider request failed","request":2,"error":"daily quota used up for key [redacted]"`
+	if n := strings.Count(out, "quality provider request failed"); n != 1 || !strings.Contains(out, warn) {
+		t.Errorf("%d failure lines, want 1 holding %s; output:\n%s", n, warn, out)
+	}
+	if strings.Contains(out, qualityFakeAIKey) {
+		t.Errorf("the output holds the provider key:\n%s", out)
+	}
+	// The failure line is the only one: the reason of the review stays fixed words.
+	if n := strings.Count(out, "quota used up"); n != 1 {
+		t.Errorf("the error text is in the output %d times, want 1:\n%s", n, out)
+	}
+	for _, path := range []string{f.deps.statePath, f.incompleteReport()} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "quota used up") || strings.Contains(string(data), qualityFakeAIKey) {
+			t.Errorf("%s holds the provider error:\n%s", filepath.Base(path), data)
+		}
+	}
+}
+
+func TestQualityEval_ThreeFailuresShowTheirCause(t *testing.T) {
+	f := newQualityFixture(t)
+	f.reply = func(int) (string, error) { return "", errors.New("quota used up") }
+
+	if code := f.run(t.Context()); code == 0 {
+		t.Error("exit code = 0, want non-zero")
+	}
+	out := fmt.Sprint(f.deps.stdout)
+	for n := 1; n <= 3; n++ {
+		want := fmt.Sprintf(`"msg":"quality provider request failed","request":%d,"error":"quota used up"`, n)
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %s:\n%s", want, out)
+		}
+	}
+}
+
+// TestQualityEval_IntervalFlagSpacesRequests uses an interval other than the
+// default, so that only the flag can give it.
+func TestQualityEval_IntervalFlagSpacesRequests(t *testing.T) {
+	f := newQualityFixture(t)
+	if code := f.run(t.Context(), "-interval", "20s"); code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	var want []time.Duration
+	for i := range 2 * qualityeval.RunsPerCase {
+		want = append(want, time.Duration(i)*20*time.Second)
+	}
+	if !slices.Equal(f.sentAt, want) {
+		t.Errorf("requests sent at %v, want %v", f.sentAt, want)
+	}
+}
+
+// TestQualityEval_ConfiguredProjectsDirDecidesReuse moves the projects
+// directory away from its default and changes a file there.
+func TestQualityEval_ConfiguredProjectsDirDecidesReuse(t *testing.T) {
+	f := newQualityFixture(t)
+	dir := t.TempDir()
+	t.Setenv("PROJECTS_DIR", dir)
+	system := filepath.Join(dir, "demo", "system.yaml")
+	writeQualityFile(t, filepath.Join(dir, "registry.yaml"), "defaultSystem: demo\nservices: {}\n")
+	writeQualityFile(t, system, "name: Demo\ndescription: a demo system\n")
+
+	const requests = 2 * qualityeval.RunsPerCase
+	if code := f.run(t.Context()); code != 0 || len(f.sentAt) != requests {
+		t.Fatalf("exit code = %d after %d requests, want 0 after %d", code, len(f.sentAt), requests)
+	}
+	writeQualityFile(t, system, "name: Demo\ndescription: a changed system\n")
+	if code := f.run(t.Context()); code != 0 {
+		t.Errorf("second exit code = %d, want 0", code)
+	}
+	if len(f.sentAt) != 2*requests {
+		t.Errorf("%d requests in total, want %d: every review sent again", len(f.sentAt), 2*requests)
+	}
+}
+
+// failedRequestLog runs the command with a provider whose every request fails
+// with cause, and returns the log.
+func failedRequestLog(t *testing.T, cause string) string {
+	t.Helper()
+	f := newQualityFixture(t)
+	f.reply = func(int) (string, error) { return "", errors.New(cause) }
+	if code := f.run(t.Context()); code == 0 {
+		t.Error("exit code = 0, want non-zero")
+	}
+	return fmt.Sprint(f.deps.stdout)
+}
+
+// loggedCause is the end of the line of the first failed request.
+func loggedCause(cause string) string {
+	return `"msg":"quality provider request failed","request":1,"error":"` + cause + `"}`
+}
+
+// TestQualityEval_FailedRequestLogStopsAtLineBreak uses the shape of an SDK
+// error that carries the response body, which holds model text.
+func TestQualityEval_FailedRequestLogStopsAtLineBreak(t *testing.T) {
+	const first = "gemini Generate: deserializeUnaryResponse: error unmarshalling response: unexpected end of JSON input"
+	for name, lineBreak := range map[string]string{"line feed": "\n", "carriage return": "\r"} {
+		t.Run(name, func(t *testing.T) {
+			out := failedRequestLog(t, first+lineBreak+`{"candidates":[{"text":"MODEL_SENTINEL"}]}`)
+			if want := loggedCause(first + " …(truncated)"); !strings.Contains(out, want) {
+				t.Errorf("output lacks %s:\n%s", want, out)
+			}
+			for _, body := range []string{"MODEL_SENTINEL", "candidates"} {
+				if strings.Contains(out, body) {
+					t.Errorf("output holds %q from after the line break:\n%s", body, out)
+				}
+			}
+		})
+	}
+}
+
+// TestQualityEval_FailedRequestLogIsBounded has a long error in which byte 200
+// falls inside a three-byte character.
+func TestQualityEval_FailedRequestLogIsBounded(t *testing.T) {
+	out := failedRequestLog(t, "x"+strings.Repeat("€", 333))
+	if want := loggedCause("x" + strings.Repeat("€", 66) + " …(truncated)"); !strings.Contains(out, want) {
+		t.Errorf("output lacks %s:\n%s", want, out)
+	}
+}
+
+// TestQualityEval_FailedRequestLogKeepsNoPartOfAKey has the provider key lie
+// across byte 200: a part of it would not be redacted.
+func TestQualityEval_FailedRequestLogKeepsNoPartOfAKey(t *testing.T) {
+	filler := strings.Repeat("a", 190)
+	out := failedRequestLog(t, filler+qualityFakeAIKey+" rejected")
+	if want := loggedCause(filler + " …(truncated)"); !strings.Contains(out, want) {
+		t.Errorf("output lacks %s:\n%s", want, out)
+	}
+	if strings.Contains(out, qualityFakeAIKey[:8]) {
+		t.Errorf("the output holds a part of the provider key:\n%s", out)
+	}
+}
+
+func TestQualityEval_ShortFailureIsLoggedWhole(t *testing.T) {
+	if out, want := failedRequestLog(t, "quota used up"), loggedCause("quota used up"); !strings.Contains(out, want) {
+		t.Errorf("output lacks %s:\n%s", want, out)
+	}
+}

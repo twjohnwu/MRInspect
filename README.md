@@ -5,7 +5,7 @@
 
 [繁體中文版](README.tw.md)
 
-**Status:** v0.4.0, maintained by one person; no external adopters yet. Evidence of behaviour lives in [`eval/`](eval/) (qualitative, no scores).
+**Status:** v0.4.0, maintained by one person; no external adopters yet. Evidence of behaviour lives in [`eval/`](eval/) (the review eval is qualitative, with no scores; the tool-selection, retrieval and quality evals report numbers).
 The tool-selection eval for the MCP server (`mrinspect eval -tools`) is described in [`eval/README.md`](eval/README.md).
 So is the review-quality eval (`mrinspect eval -quality`), which measures how many known defects `review_mr` finds.
 

@@ -5,7 +5,9 @@
 
 [English](README.md)
 
-**狀態：** v0.4.0，單人維護；目前沒有外部採用者。行為證據見 [`eval/`](eval/)（質性，不評分）。
+**狀態：** v0.4.0，單人維護；目前沒有外部採用者。行為證據見 [`eval/`](eval/)（審查 eval 是質性的，不評分；tool-selection、retrieval 與 quality eval 會給數字）。
+MCP server 的 tool-selection eval（`mrinspect eval -tools`）說明在 [`eval/README.md`](eval/README.md)。
+審查品質 eval（`mrinspect eval -quality`）也在同一份，它量 `review_mr` 找出多少個已知缺陷。
 
 給 GitLab 用的 AI merge request 程式碼審查工具，可搭配 Claude、Gemini 或 OpenAI。MRInspect 以不阻擋流程的 CI/CD job 執行：讀取你的程式碼 diff，載入該團隊專屬的 review project，然後把結構化的審查留言直接貼到 MR——第一輪審查不需要人類 reviewer。
 

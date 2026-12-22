@@ -9,7 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"mrinspect/internal/ai"
 	"mrinspect/internal/config"
@@ -27,6 +30,10 @@ const (
 	// promptBudgetFactorEnv is read by prompt.PromptBudgetForModel straight
 	// from the environment; the config does not carry it.
 	promptBudgetFactorEnv = "MRI_PROMPT_BUDGET_FACTOR"
+	// maxCauseBytes and truncatedSuffix bound the logged text of a failed
+	// request.
+	maxCauseBytes   = 200
+	truncatedSuffix = " …(truncated)"
 )
 
 // qualityEvalDeps is what the quality eval takes from the process.
@@ -146,7 +153,7 @@ func qualityReview(cfg config.Config, pacer *qualityeval.Pacer, newProvider func
 			if err != nil {
 				return qualityeval.ReviewOutcome{}, fmt.Errorf("initialize AI provider %s: %w", cfg.AIProvider, err)
 			}
-			provider = built
+			provider = &failureLogger{next: built, log: log, secrets: config.CredentialSecrets(cfg)}
 		}
 		return qualityeval.ReviewOnce(ctx, qualityeval.ReviewDeps{
 			Cfg:         &cfg,
@@ -156,6 +163,61 @@ func qualityReview(cfg config.Config, pacer *qualityeval.Pacer, newProvider func
 			Logger:      log,
 		}, c, mode)
 	}
+}
+
+// failureLogger logs why a provider request failed, which the review drops: it
+// reaches neither the state file nor the report. It implements only
+// ai.Provider, like the counting wrapper around it.
+type failureLogger struct {
+	next     ai.Provider
+	log      *logger.Logger // redacts the configured credentials
+	secrets  []string       // those credentials, which the cut must not split
+	requests atomic.Int64   // sent by this invocation
+}
+
+func (p *failureLogger) Name() string { return p.next.Name() }
+
+func (p *failureLogger) Generate(ctx context.Context, prompt string, opts ai.GenerateOptions) (string, error) {
+	request := p.requests.Add(1)
+	text, err := p.next.Generate(ctx, prompt, opts)
+	if err != nil {
+		p.log.Warn("quality provider request failed", "request", request, "error", boundedCause(err.Error(), p.secrets))
+	}
+	return text, err
+}
+
+// boundedCause returns what is logged of a provider error: its first line, at
+// most maxCauseBytes of it. An SDK can append the response body, which holds
+// model text, after a line break. The cut falls between characters, and before
+// a secret it would split, because a part of a secret is not redacted.
+func boundedCause(text string, secrets []string) string {
+	end := strings.IndexAny(text, "\r\n")
+	if end < 0 {
+		end = len(text)
+	}
+	if end > maxCauseBytes {
+		end = maxCauseBytes
+		for end > 0 && !utf8.RuneStart(text[end]) {
+			end--
+		}
+	}
+	// Moving the cut back can split another secret, so repeat until it stays.
+	for moved := true; moved; {
+		moved = false
+		for _, secret := range secrets {
+			if secret == "" {
+				continue // not configured
+			}
+			from := max(0, end-len(secret)+1)
+			if i := strings.Index(text[from:], secret); i >= 0 && from+i < end {
+				end, moved = from+i, true
+			}
+		}
+	}
+	if end == len(text) {
+		return text
+	}
+	return text[:end] + truncatedSuffix
 }
 
 // qualitySettings returns the review settings that decide whether a stored
