@@ -52,6 +52,10 @@ func (rec record) valid() bool {
 		rec.Case != "" && rec.Findings != nil && rec.Structured != nil && !rec.Time.IsZero()
 }
 
+// readStateLines reads the state file line by line. It is a variable so that a
+// test can make a read fail partway through.
+var readStateLines = evalfile.ReadJSONLines
+
 // loadState reads the state file into a map from key to the last valid record
 // carrying it. A missing file is an empty state. A line that is not a valid
 // record is skipped with a Warn, which names the line number and never the
@@ -59,7 +63,7 @@ func (rec record) valid() bool {
 // stored results would send their reviews again.
 func loadState(path string, log *logger.Logger) (map[stateKey]record, error) {
 	state := map[stateKey]record{}
-	err := evalfile.ReadJSONLines(path, func(n int, line []byte) {
+	err := readStateLines(path, func(n int, line []byte) {
 		var rec record
 		if err := json.Unmarshal(line, &rec); err != nil || !rec.valid() {
 			log.Warn("quality state line skipped", "line", n)

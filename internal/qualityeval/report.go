@@ -78,7 +78,7 @@ type ModeSignal struct{ Mode, Signal string }
 // Report is a rendered report.
 type Report struct {
 	Markdown string
-	Complete bool         // every slot is complete
+	Complete bool         // runs were requested and every one is complete
 	Signals  []ModeSignal // one per mode, in the order of ReportInput.Modes
 }
 
@@ -98,9 +98,10 @@ type modeTally struct {
 	rows         []string // the per-case table
 }
 
-// BuildReport renders the report of one eval. Completeness comes from the
-// slots alone: a requested run that has no slot is incomplete. Nothing the
-// model wrote gets into the text.
+// BuildReport renders the report of one eval. A report over no cases, no modes
+// or no runs is not complete. Otherwise completeness comes from the slots
+// alone: a requested run that has no slot is incomplete. Nothing the model
+// wrote gets into the text.
 func BuildReport(in ReportInput) Report {
 	slots := make(map[slotID]Slot, len(in.Result.Slots))
 	for _, s := range in.Result.Slots {
@@ -109,7 +110,7 @@ func BuildReport(in ReportInput) Report {
 
 	var b strings.Builder
 	writeReportHeader(&b, in)
-	report := Report{Complete: true}
+	report := Report{Complete: len(in.Cases) > 0 && len(in.Modes) > 0 && in.Runs >= 1}
 	for _, mode := range in.Modes {
 		t := tallyMode(in, mode, slots)
 		score := Aggregate(t.scored)
@@ -142,7 +143,7 @@ func WriteReport(path string, r Report) (string, error) {
 func tallyMode(in ReportInput, mode string, slots map[slotID]Slot) modeTally {
 	var t modeTally
 	for _, c := range in.Cases {
-		cells := make([]string, 0, in.Runs)
+		cells := make([]string, 0, max(in.Runs, 0))
 		unmatched := 0
 		for run := 1; run <= in.Runs; run++ {
 			s, ok := slots[slotID{mode, c.ID, run}]
@@ -198,11 +199,12 @@ func signalOf(t modeTally, s Score) string {
 // writeReportHeader writes the title and the header: the time, the caller's
 // lines, then what was requested.
 func writeReportHeader(b *strings.Builder, in ReportInput) {
-	oneLine := strings.NewReplacer("\r", " ", "\n", " ")
+	// Header text is configuration: keep it on one line and out of the markup.
+	asText := strings.NewReplacer("\r", " ", "\n", " ", "&", "&amp;", "<", "&lt;", ">", "&gt;")
 	b.WriteString(reportTitle + "\n\n")
 	writeItem(b, labelTime, in.Now.UTC().Format(headerTimeShape))
 	for _, h := range in.Header {
-		writeItem(b, h.Name, cmp.Or(oneLine.Replace(h.Value), valueUnset))
+		writeItem(b, asText.Replace(h.Name), cmp.Or(asText.Replace(h.Value), valueUnset))
 	}
 	writeItem(b, labelModes, strings.Join(in.Modes, ", "))
 	writeItem(b, labelCases, strconv.Itoa(len(in.Cases)))
