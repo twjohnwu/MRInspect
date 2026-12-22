@@ -129,6 +129,21 @@ func LoadForEval() (Config, error) {
 	return load(false)
 }
 
+// DefaultValidation returns the validation settings used when no environment
+// variable overrides them. It reads no environment.
+func DefaultValidation() ValidationConfig {
+	return ValidationConfig{
+		AllowedExtensions: []string{
+			".ts", ".js", ".tsx", ".jsx", ".py", ".go",
+			".tf", ".hcl", ".json", ".yaml", ".yml", ".md",
+			".sql", ".sh", ".bash", ".env.example",
+		},
+		MaxFilesChanged: 50,
+		MaxDiffSizeKB:   300,
+		AIRetryAttempts: 3,
+	}
+}
+
 func load(requireGitLabToken bool) (Config, error) {
 	key := os.Getenv("AI_PROVIDER_KEY")
 	if key == "" {
@@ -168,6 +183,10 @@ func load(requireGitLabToken bool) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+
+	validation := DefaultValidation()
+	validation.MaxFilesChanged = getEnvInt("MAX_FILES_CHANGED", validation.MaxFilesChanged)
+	validation.AIRetryAttempts = getEnvInt("AI_RETRY_ATTEMPTS", validation.AIRetryAttempts)
 
 	cfg := Config{
 		AIProvider:    provider,
@@ -227,16 +246,7 @@ func load(requireGitLabToken bool) (Config, error) {
 			AILogDir:         os.Getenv("MRI_AI_LOG_DIR"),
 		},
 
-		Validation: ValidationConfig{
-			AllowedExtensions: []string{
-				".ts", ".js", ".tsx", ".jsx", ".py", ".go",
-				".tf", ".hcl", ".json", ".yaml", ".yml", ".md",
-				".sql", ".sh", ".bash", ".env.example",
-			},
-			MaxFilesChanged: getEnvInt("MAX_FILES_CHANGED", 50),
-			MaxDiffSizeKB:   300,
-			AIRetryAttempts: getEnvInt("AI_RETRY_ATTEMPTS", 3),
-		},
+		Validation: validation,
 
 		MetricsFile: getEnv("AI_REVIEW_METRICS_FILE", "./mrinspect-metrics.json"),
 		LogLevel:    getEnv("LOG_LEVEL", "info"),

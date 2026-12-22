@@ -32,7 +32,7 @@ flowchart LR
   - 測試：`internal/qualityeval/options_test.go::TestOptions_FlagRules`
   - 驗證：`go test ./internal/qualityeval/ -run 'TestOptions_FlagRules' -count=1`
 
-- [ ] `S-06` [NEW] 題庫載入與檢查
+- [x] `S-06` [NEW] 題庫載入與檢查
   - 新增 `internal/qualityeval/cases.go:LoadCases` 與 `difffile.go`。
   - 測試：`internal/qualityeval/cases_test.go::TestCases_InvalidSetsAreRejected`
   - 驗證：`go test ./internal/qualityeval/ -run 'TestCases_InvalidSetsAreRejected' -count=1`
