@@ -1,0 +1,72 @@
+diff --git a/testdata/quality-fixture/rates/client.go b/testdata/quality-fixture/rates/client.go
+new file mode 100644
+index 0000000..8fd3875
+--- /dev/null
++++ b/testdata/quality-fixture/rates/client.go
+@@ -0,0 +1,66 @@
++// Package rates reads currency exchange rates from the rates service.
++package rates
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"io"
++	"net/http"
++	"net/url"
++	"time"
++)
++
++const (
++	requestTimeout = 5 * time.Second
++	// maxBody is far above the size of a real answer.
++	maxBody = 1 << 20
++)
++
++// Table holds the rates of one base currency by currency code.
++type Table struct {
++	Base  string             `json:"base"`
++	Rates map[string]float64 `json:"rates"`
++}
++
++// Client calls the rates service.
++type Client struct {
++	http    *http.Client
++	baseURL string
++}
++
++// NewClient returns a Client for the service at baseURL.
++func NewClient(baseURL string) *Client {
++	return &Client{
++		http:    &http.Client{Timeout: requestTimeout},
++		baseURL: baseURL,
++	}
++}
++
++// Latest returns the current rates of the base currency.
++func (c *Client) Latest(ctx context.Context, base string) (Table, error) {
++	target := c.baseURL + "/latest?base=" + url.QueryEscape(base)
++	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
++	if err != nil {
++		return Table{}, fmt.Errorf("build rates request: %w", err)
++	}
++	req.Header.Set("Accept", "application/json")
++
++	resp, err := c.http.Do(req)
++	defer resp.Body.Close()
++	if err != nil {
++		return Table{}, fmt.Errorf("get rates for %s: %w", base, err)
++	}
++	if resp.StatusCode != http.StatusOK {
++		return Table{}, fmt.Errorf("get rates for %s: status %d", base, resp.StatusCode)
++	}
++
++	var table Table
++	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(&table); err != nil {
++		return Table{}, fmt.Errorf("decode rates for %s: %w", base, err)
++	}
++	if table.Base != base {
++		return Table{}, fmt.Errorf("get rates for %s: answer is for %q", base, table.Base)
++	}
++	return table, nil
++}

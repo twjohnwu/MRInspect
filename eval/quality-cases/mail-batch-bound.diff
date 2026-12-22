@@ -1,0 +1,61 @@
+diff --git a/testdata/quality-fixture/mailer/broadcast.go b/testdata/quality-fixture/mailer/broadcast.go
+new file mode 100644
+index 0000000..f2b1c3f
+--- /dev/null
++++ b/testdata/quality-fixture/mailer/broadcast.go
+@@ -0,0 +1,55 @@
++// Package mailer sends one message to many recipients.
++package mailer
++
++import (
++	"context"
++	"errors"
++	"fmt"
++)
++
++// maxPerCall is the most recipients the mail provider accepts in one call.
++const maxPerCall = 50
++
++// Message is the content sent to every recipient.
++type Message struct {
++	Subject string
++	Body    string
++}
++
++// Transport hands one message to the mail provider. Recipients do not see each
++// other's addresses.
++type Transport interface {
++	Deliver(ctx context.Context, msg Message, recipients []string) error
++}
++
++// Broadcaster sends a message to a recipient list of any length.
++type Broadcaster struct {
++	transport Transport
++}
++
++// NewBroadcaster returns a Broadcaster that sends through transport.
++func NewBroadcaster(transport Transport) *Broadcaster {
++	return &Broadcaster{transport: transport}
++}
++
++// Send delivers msg to all recipients in calls of at most maxPerCall. It stops
++// at the first failed call and returns how many recipients were handed over
++// before it, so that the caller can resume from there.
++func (b *Broadcaster) Send(ctx context.Context, msg Message, recipients []string) (int, error) {
++	if msg.Subject == "" {
++		return 0, errors.New("send message: subject is empty")
++	}
++	sent := 0
++	for start := 0; start < len(recipients); start += maxPerCall {
++		end := start + maxPerCall
++		if end > len(recipients) {
++			end = len(recipients) - 1
++		}
++		batch := recipients[start:end]
++		if err := b.transport.Deliver(ctx, msg, batch); err != nil {
++			return sent, fmt.Errorf("send message after %d recipients: %w", sent, err)
++		}
++		sent += len(batch)
++	}
++	return sent, nil
++}

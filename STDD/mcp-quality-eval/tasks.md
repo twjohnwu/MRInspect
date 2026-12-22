@@ -37,7 +37,7 @@ flowchart LR
   - 測試：`internal/qualityeval/cases_test.go::TestCases_InvalidSetsAreRejected`
   - 驗證：`go test ./internal/qualityeval/ -run 'TestCases_InvalidSetsAreRejected' -count=1`
 
-- [ ] `S-05` [NEW] 隨 repo 的 12 題
+- [x] `S-05` [NEW] 隨 repo 的 12 題
   - 與 `S-06` 同一個測試檔但分開做，理由：這個任務是寫評測資料（12 個 diff 與標註），不是寫程式，要單獨審。
   - 新增 `eval/quality-cases.yaml`、`eval/quality-cases/*.diff`、`eval/quality-cases/README.txt`。
   - 測試：`internal/qualityeval/cases_test.go::TestCases_ShippedSetComposition`

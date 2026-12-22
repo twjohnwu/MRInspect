@@ -1,0 +1,76 @@
+diff --git a/testdata/quality-fixture/inventory/ledger.go b/testdata/quality-fixture/inventory/ledger.go
+new file mode 100644
+index 0000000..f1e0ff8
+--- /dev/null
++++ b/testdata/quality-fixture/inventory/ledger.go
+@@ -0,0 +1,70 @@
++// Package inventory keeps the stock levels of one warehouse in memory.
++package inventory
++
++import (
++	"errors"
++	"fmt"
++	"maps"
++	"sync"
++)
++
++var (
++	// ErrQuantity is returned for a quantity below one.
++	ErrQuantity = errors.New("quantity must be at least 1")
++	// ErrOutOfStock is returned when fewer units are free than requested.
++	ErrOutOfStock = errors.New("not enough stock")
++	// ErrNotHeld is returned when more units are released than are held.
++	ErrNotHeld = errors.New("more units than are held")
++)
++
++// Ledger tracks free and held units per SKU. It is shared by all request
++// handlers.
++type Ledger struct {
++	mu   sync.Mutex
++	free map[string]int
++	held map[string]int
++}
++
++// NewLedger returns a Ledger that starts with a copy of stock.
++func NewLedger(stock map[string]int) *Ledger {
++	free := make(map[string]int, len(stock))
++	maps.Copy(free, stock)
++	return &Ledger{free: free, held: make(map[string]int)}
++}
++
++// Free returns the number of units of sku that can still be reserved.
++func (l *Ledger) Free(sku string) int {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	return l.free[sku]
++}
++
++// Reserve moves quantity units of sku from free to held.
++func (l *Ledger) Reserve(sku string, quantity int) error {
++	if quantity < 1 {
++		return ErrQuantity
++	}
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if l.free[sku] < quantity {
++		return fmt.Errorf("reserve %d of %s: %w", quantity, sku, ErrOutOfStock)
++	}
++	l.free[sku] -= quantity
++	l.held[sku] += quantity
++	return nil
++}
++
++// Release moves quantity units of sku from held back to free.
++func (l *Ledger) Release(sku string, quantity int) error {
++	if quantity < 1 {
++		return ErrQuantity
++	}
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if l.held[sku] < quantity {
++		return fmt.Errorf("release %d of %s: %w", quantity, sku, ErrNotHeld)
++	}
++	l.held[sku] -= quantity
++	l.free[sku] += quantity
++	return nil
++}

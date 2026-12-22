@@ -1,0 +1,104 @@
+diff --git a/testdata/quality-fixture/orders/handler.go b/testdata/quality-fixture/orders/handler.go
+new file mode 100644
+index 0000000..7e98deb
+--- /dev/null
++++ b/testdata/quality-fixture/orders/handler.go
+@@ -0,0 +1,38 @@
++package orders
++
++import (
++	"encoding/json"
++	"log/slog"
++	"net/http"
++)
++
++// Handler serves the order list of the back office.
++type Handler struct {
++	store *Store
++	log   *slog.Logger
++}
++
++// NewHandler returns a Handler that reads from store.
++func NewHandler(store *Store, log *slog.Logger) *Handler {
++	return &Handler{store: store, log: log}
++}
++
++// List answers GET /orders?status=<status> with a JSON array. The router has
++// already checked the caller's session and role.
++func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
++	status := r.URL.Query().Get("status")
++	if status == "" {
++		http.Error(w, "status is required", http.StatusBadRequest)
++		return
++	}
++	found, err := h.store.ListByStatus(r.Context(), status)
++	if err != nil {
++		h.log.Error("list orders", "error", err)
++		http.Error(w, "internal error", http.StatusInternalServerError)
++		return
++	}
++	w.Header().Set("Content-Type", "application/json")
++	if err := json.NewEncoder(w).Encode(found); err != nil {
++		h.log.Warn("write order list", "error", err)
++	}
++}
+diff --git a/testdata/quality-fixture/orders/store.go b/testdata/quality-fixture/orders/store.go
+new file mode 100644
+index 0000000..9cb8713
+--- /dev/null
++++ b/testdata/quality-fixture/orders/store.go
+@@ -0,0 +1,54 @@
++// Package orders lists customer orders.
++package orders
++
++import (
++	"context"
++	"database/sql"
++	"fmt"
++	"time"
++)
++
++// Order is one row of the orders table.
++type Order struct {
++	ID        int64     `json:"id"`
++	Reference string    `json:"reference"`
++	Status    string    `json:"status"`
++	CreatedAt time.Time `json:"created_at"`
++}
++
++// Store reads orders from PostgreSQL.
++type Store struct {
++	db *sql.DB
++}
++
++// NewStore returns a Store that uses db.
++func NewStore(db *sql.DB) *Store {
++	return &Store{db: db}
++}
++
++// ListByStatus returns the 100 newest orders that have the given status.
++func (s *Store) ListByStatus(ctx context.Context, status string) ([]Order, error) {
++	query := `SELECT id, reference, status, created_at
++		FROM orders
++		WHERE status = '` + status + `'
++		ORDER BY created_at DESC, id DESC
++		LIMIT 100`
++	rows, err := s.db.QueryContext(ctx, query)
++	if err != nil {
++		return nil, fmt.Errorf("list orders: %w", err)
++	}
++	defer rows.Close()
++
++	found := []Order{}
++	for rows.Next() {
++		var o Order
++		if err := rows.Scan(&o.ID, &o.Reference, &o.Status, &o.CreatedAt); err != nil {
++			return nil, fmt.Errorf("scan order: %w", err)
++		}
++		found = append(found, o)
++	}
++	if err := rows.Err(); err != nil {
++		return nil, fmt.Errorf("list orders: %w", err)
++	}
++	return found, nil
++}

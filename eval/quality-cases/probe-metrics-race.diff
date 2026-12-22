@@ -1,0 +1,91 @@
+diff --git a/testdata/quality-fixture/probe/checker.go b/testdata/quality-fixture/probe/checker.go
+new file mode 100644
+index 0000000..95c30bb
+--- /dev/null
++++ b/testdata/quality-fixture/probe/checker.go
+@@ -0,0 +1,85 @@
++// Package probe checks the services this one depends on.
++package probe
++
++import (
++	"context"
++	"sync"
++	"time"
++)
++
++const (
++	maxParallel  = 8
++	probeTimeout = 3 * time.Second
++)
++
++// Target is one dependency and the call that checks it. Probe must return when
++// its context ends.
++type Target struct {
++	Name  string
++	Probe func(ctx context.Context) error
++}
++
++// Call is the outcome of one probe.
++type Call struct {
++	Name   string
++	Took   time.Duration
++	Failed bool
++}
++
++// Summary describes one round of probes.
++type Summary struct {
++	Calls   []Call
++	Failed  int
++	Average time.Duration
++}
++
++// metrics collects the calls of one round.
++type metrics struct {
++	calls  []Call
++	failed int
++}
++
++func (m *metrics) logCall(name string, took time.Duration, err error) {
++	m.calls = append(m.calls, Call{Name: name, Took: took, Failed: err != nil})
++	if err != nil {
++		m.failed++
++	}
++}
++
++func (m *metrics) summary() Summary {
++	s := Summary{Calls: m.calls, Failed: m.failed}
++	if len(m.calls) == 0 {
++		return s
++	}
++	var total time.Duration
++	for _, c := range m.calls {
++		total += c.Took
++	}
++	s.Average = total / time.Duration(len(m.calls))
++	return s
++}
++
++// Run probes all targets, at most maxParallel at a time, and waits for them.
++// The calls in the summary are in no particular order.
++func Run(ctx context.Context, targets []Target) Summary {
++	var (
++		m     metrics
++		wg    sync.WaitGroup
++		slots = make(chan struct{}, maxParallel)
++	)
++	for _, target := range targets {
++		wg.Add(1)
++		slots <- struct{}{}
++		go func() {
++			defer wg.Done()
++			defer func() { <-slots }()
++			probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
++			defer cancel()
++			started := time.Now()
++			err := target.Probe(probeCtx)
++			m.logCall(target.Name, time.Since(started), err)
++		}()
++	}
++	wg.Wait()
++	return m.summary()
++}

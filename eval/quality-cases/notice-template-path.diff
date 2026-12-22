@@ -1,0 +1,58 @@
+diff --git a/testdata/quality-fixture/notice/render.go b/testdata/quality-fixture/notice/render.go
+new file mode 100644
+index 0000000..f23c6e9
+--- /dev/null
++++ b/testdata/quality-fixture/notice/render.go
+@@ -0,0 +1,52 @@
++// Package notice renders the notices that teams show on their status page.
++package notice
++
++import (
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"path/filepath"
++	"strings"
++)
++
++// maxManifest is the largest manifest a team can upload.
++const maxManifest = 64 << 10
++
++// Declaration is one notice of a manifest. Template names a file below the
++// shared template directory, for example "incident/open.txt".
++type Declaration struct {
++	ID       string `json:"id"`
++	Template string `json:"template"`
++	Message  string `json:"message"`
++}
++
++// ReadManifest decodes the manifest a team uploaded on its settings page.
++func ReadManifest(r io.Reader) ([]Declaration, error) {
++	var declarations []Declaration
++	if err := json.NewDecoder(io.LimitReader(r, maxManifest)).Decode(&declarations); err != nil {
++		return nil, fmt.Errorf("decode manifest: %w", err)
++	}
++	return declarations, nil
++}
++
++// Render returns the text of one notice: its template followed by its message.
++// templateDir is the shared template directory.
++func Render(templateDir string, d Declaration) (string, error) {
++	if d.ID == "" {
++		return "", errors.New("render notice: id is empty")
++	}
++	path := filepath.Join(templateDir, d.Template)
++	preamble, err := os.ReadFile(path)
++	if err != nil {
++		return "", fmt.Errorf("render notice %q: read template: %w", d.ID, err)
++	}
++
++	var text strings.Builder
++	text.Write(preamble)
++	text.WriteString("\n\n")
++	text.WriteString(strings.TrimSpace(d.Message))
++	text.WriteString("\n")
++	return text.String(), nil
++}

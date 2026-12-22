@@ -44,6 +44,7 @@ func TestCases_RulesWithoutScenarioRows(t *testing.T) {
 	header := "diff --git a/" + alphaPath + " b/" + alphaPath
 	quoted := fixtureRoot + `\303\251.go`
 	const single = "single document"
+	const binary = "binary changes are not supported"
 
 	tests := []struct {
 		name   string
@@ -126,6 +127,15 @@ func TestCases_RulesWithoutScenarioRows(t *testing.T) {
 			s.diffs["alpha.diff"] += "diff --git a/" + otherPath + " b/" + otherPath +
 				"\nold mode 100644\nnew mode 100755\n"
 		}, reason: "empty change"},
+
+		{name: "binary files line", mutate: alpha(editedDiff("--- ",
+			"Binary files a/"+strayPath+" and b/"+strayPath+" differ\n--- ")), reason: binary},
+		{name: "binary files line after hunk", mutate: alpha(fixtureDiff(alphaPath, "alpha := 1") +
+			"Binary files a/" + strayPath + " and b/" + strayPath + " differ\n"), reason: binary},
+		{name: "git binary patch", mutate: alpha(editedDiff("--- ",
+			"GIT binary patch\n--- ")), reason: binary},
+		{name: "added line reads like a binary line", mutate: alpha(
+			fixtureDiff(alphaPath, "Binary files a and b differ"))},
 
 		{name: "region overlaps hunk by one line", mutate: func(s *caseSet) {
 			s.region(0)["start_line"] = 13

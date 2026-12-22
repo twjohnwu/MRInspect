@@ -1,0 +1,69 @@
+diff --git a/testdata/quality-fixture/settings/envfile.go b/testdata/quality-fixture/settings/envfile.go
+new file mode 100644
+index 0000000..8d243a3
+--- /dev/null
++++ b/testdata/quality-fixture/settings/envfile.go
+@@ -0,0 +1,63 @@
++// Package settings loads the service's settings from an env file.
++package settings
++
++import (
++	"bufio"
++	"fmt"
++	"io"
++	"log/slog"
++	"os"
++	"strings"
++)
++
++// Load reads the env file at path. Values are returned to the caller and are
++// not put into the process environment.
++func Load(path string, log *slog.Logger) (map[string]string, error) {
++	f, err := os.Open(path)
++	if err != nil {
++		return nil, fmt.Errorf("open env file: %w", err)
++	}
++	defer f.Close()
++
++	values, err := parse(f, log)
++	if err != nil {
++		return nil, fmt.Errorf("read env file %s: %w", path, err)
++	}
++	return values, nil
++}
++
++// parse reads KEY=VALUE lines. Blank lines and lines that start with '#' are
++// skipped. A line without '=' or without a key is reported and skipped.
++func parse(r io.Reader, log *slog.Logger) (map[string]string, error) {
++	values := make(map[string]string)
++	scanner := bufio.NewScanner(r)
++	for scanner.Scan() {
++		line := strings.TrimSpace(scanner.Text())
++		if line == "" || strings.HasPrefix(line, "#") {
++			continue
++		}
++		key, value, found := strings.Cut(line, "=")
++		key = strings.TrimSpace(key)
++		if !found || key == "" {
++			log.Warn("malformed env line skipped", "line", line)
++			continue
++		}
++		values[key] = unquote(strings.TrimSpace(value))
++	}
++	if err := scanner.Err(); err != nil {
++		return nil, err
++	}
++	return values, nil
++}
++
++// unquote removes one matching pair of quotes around value.
++func unquote(value string) string {
++	if len(value) < 2 {
++		return value
++	}
++	first, last := value[0], value[len(value)-1]
++	if first == last && (first == '"' || first == '\'') {
++		return value[1 : len(value)-1]
++	}
++	return value
++}

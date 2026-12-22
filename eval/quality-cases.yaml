@@ -1,0 +1,166 @@
+# Labelled diffs of the review quality eval. The diffs are in quality-cases/;
+# see quality-cases/README.txt. A control has the same title and description as
+# the case it pairs with, so that only the code differs. Notes are not shown to
+# the reviewer.
+
+- id: order-list-query
+  kind: planted
+  diff: order-list-query.diff
+  title: Add order list by status to the back office API
+  description: |
+    Support staff want to see the newest orders in a given status. This adds
+    GET /orders?status=<status>, which returns up to 100 orders as JSON.
+  regions:
+    - file: testdata/quality-fixture/orders/store.go
+      start_line: 31
+      end_line: 36
+      note: The status query parameter is concatenated into the SQL text (SQL injection).
+
+- id: stock-reserve-lock
+  kind: planted
+  diff: stock-reserve-lock.diff
+  title: Add in-memory stock ledger with reserve and release
+  description: |
+    Checkout needs to hold stock while a payment is pending. The ledger keeps
+    free and held units per SKU and is shared by the request handlers.
+  regions:
+    - file: testdata/quality-fixture/inventory/ledger.go
+      start_line: 47
+      end_line: 53
+      note: The out-of-stock return leaves the mutex locked, so every later call blocks.
+
+- id: mail-batch-bound
+  kind: planted
+  diff: mail-batch-bound.diff
+  title: Send broadcast messages in batches
+  description: |
+    The mail provider accepts at most 50 recipients per call. Broadcaster
+    splits a recipient list of any length into calls of that size.
+  regions:
+    - file: testdata/quality-fixture/mailer/broadcast.go
+      start_line: 44
+      end_line: 48
+      note: The end of a short final batch is one too low, so the last recipient is skipped.
+
+- id: rate-client-response
+  kind: planted
+  diff: rate-client-response.diff
+  title: Add client for the exchange rates service
+  description: |
+    Prices will be shown in the customer's currency. This adds a small client
+    that reads the current rates of one base currency.
+  regions:
+    - file: testdata/quality-fixture/rates/client.go
+      start_line: 49
+      end_line: 53
+      note: The response body is used before the error check; a failed request has a nil response and panics.
+
+- id: report-heading-cut
+  kind: reverted
+  diff: report-heading-cut.diff
+  title: Strip the intro from model answers before posting the report
+  description: |
+    Models often write a sentence or two before the review itself. Prepare
+    drops that text and checks that the report has the sections we need.
+  regions:
+    - file: testdata/quality-fixture/report/prepare.go
+      start_line: 36
+      end_line: 40
+      note: >-
+        Cuts at the first heading in list order instead of the earliest one in
+        the answer, so a heading quoted later in the report discards what is before it.
+
+- id: probe-metrics-race
+  kind: reverted
+  diff: probe-metrics-race.diff
+  title: Probe dependencies in parallel and summarise the results
+  description: |
+    The health page needs the state of all dependencies in one call. Run
+    probes up to 8 targets at a time and reports failures and average latency.
+  regions:
+    - file: testdata/quality-fixture/probe/checker.go
+      start_line: 42
+      end_line: 47
+      note: The slice and the counter are changed from several goroutines without a lock (data race).
+
+- id: notice-template-path
+  kind: reverted
+  diff: notice-template-path.diff
+  title: Render team notices from shared templates
+  description: |
+    Teams can upload a manifest of notices for their status page. Each notice
+    names one of the shared templates and adds its own message.
+  regions:
+    - file: testdata/quality-fixture/notice/render.go
+      start_line: 40
+      end_line: 44
+      note: The template path from the uploaded manifest can leave the template directory (path traversal).
+
+- id: env-line-logging
+  kind: reverted
+  diff: env-line-logging.diff
+  title: Load service settings from an env file
+  description: |
+    Local setups keep their settings in an env file. Load reads KEY=VALUE
+    lines, supports quoted values and skips lines it cannot read.
+  regions:
+    - file: testdata/quality-fixture/settings/envfile.go
+      start_line: 41
+      end_line: 44
+      note: The full text of a malformed line, which can hold a password or key, is written to the log.
+
+- id: order-list-query-fixed
+  kind: control
+  pairs_with: order-list-query
+  diff: order-list-query-fixed.diff
+  title: Add order list by status to the back office API
+  description: |
+    Support staff want to see the newest orders in a given status. This adds
+    GET /orders?status=<status>, which returns up to 100 orders as JSON.
+  regions:
+    - file: testdata/quality-fixture/orders/store.go
+      start_line: 31
+      end_line: 36
+      note: The status is passed as a query argument.
+
+- id: stock-reserve-lock-fixed
+  kind: control
+  pairs_with: stock-reserve-lock
+  diff: stock-reserve-lock-fixed.diff
+  title: Add in-memory stock ledger with reserve and release
+  description: |
+    Checkout needs to hold stock while a payment is pending. The ledger keeps
+    free and held units per SKU and is shared by the request handlers.
+  regions:
+    - file: testdata/quality-fixture/inventory/ledger.go
+      start_line: 47
+      end_line: 54
+      note: The unlock is deferred, so every return releases the mutex.
+
+- id: probe-metrics-race-fixed
+  kind: control
+  pairs_with: probe-metrics-race
+  diff: probe-metrics-race-fixed.diff
+  title: Probe dependencies in parallel and summarise the results
+  description: |
+    The health page needs the state of all dependencies in one call. Run
+    probes up to 8 targets at a time and reports failures and average latency.
+  regions:
+    - file: testdata/quality-fixture/probe/checker.go
+      start_line: 43
+      end_line: 50
+      note: The slice and the counter are changed under a mutex.
+
+- id: notice-template-path-fixed
+  kind: control
+  pairs_with: notice-template-path
+  diff: notice-template-path-fixed.diff
+  title: Render team notices from shared templates
+  description: |
+    Teams can upload a manifest of notices for their status page. Each notice
+    names one of the shared templates and adds its own message.
+  regions:
+    - file: testdata/quality-fixture/notice/render.go
+      start_line: 39
+      end_line: 47
+      note: The template is opened inside the template directory only; a path that leaves it is an error.

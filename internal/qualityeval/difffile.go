@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,8 +23,11 @@ var hunkRule = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 // ignoredHeaders are the git header lines that carry nothing the eval uses.
 var ignoredHeaders = []string{
 	"index ", "old mode ", "new mode ", "similarity index ",
-	"dissimilarity index ", "Binary files ",
+	"dissimilarity index ",
 }
+
+// binaryMarkers start the lines git writes in place of hunks for a binary file.
+var binaryMarkers = []string{"Binary files ", "GIT binary patch"}
 
 // LineRange is an inclusive range of new-file line numbers.
 type LineRange struct{ Start, End int }
@@ -104,6 +108,8 @@ func (p *diffParser) step() error {
 		return p.fileNames(line, p.line(p.pos+1))
 	case strings.HasPrefix(line, "@@ "):
 		return p.hunk(line)
+	case isBinaryMarker(line):
+		return fmt.Errorf("%q: binary changes are not supported", line)
 	case line != "" && !p.extendedHeader(line):
 		return fmt.Errorf("unexpected %q", line)
 	}
@@ -180,6 +186,13 @@ func (p *diffParser) extendedHeader(line string) bool {
 		return false
 	}
 	return true
+}
+
+// isBinaryMarker reports whether line announces a binary change.
+func isBinaryMarker(line string) bool {
+	return slices.ContainsFunc(binaryMarkers, func(marker string) bool {
+		return strings.HasPrefix(line, marker)
+	})
 }
 
 // hunk consumes the hunk that starts with header.

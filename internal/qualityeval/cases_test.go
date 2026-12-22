@@ -185,3 +185,58 @@ func TestCases_InvalidSetsAreRejected(t *testing.T) {
 		})
 	}
 }
+
+// REQ-04 / S-05: the case set shipped with the repo loads and has 4 cases of
+// each kind, with the 4 controls paired to 4 different defective cases.
+func TestCases_ShippedSetComposition(t *testing.T) {
+	evalDir := filepath.Join("..", "..", "eval")
+	casesPath := filepath.Join(evalDir, "quality-cases.yaml")
+	diffDir := filepath.Join(evalDir, "quality-cases")
+
+	readme, err := os.ReadFile(filepath.Join(diffDir, "README.txt"))
+	if err != nil {
+		t.Errorf("read the case set README: %v", err)
+	} else if strings.TrimSpace(string(readme)) == "" {
+		t.Error("the case set README is empty")
+	}
+
+	cases, err := LoadCases(casesPath, diffDir)
+	if err != nil {
+		t.Fatalf("load the shipped case list %s: %v", casesPath, err)
+	}
+	if len(cases) != 12 {
+		t.Errorf("shipped set holds %d cases, want 12", len(cases))
+	}
+
+	kinds := make(map[string]string, len(cases))
+	counts := map[string]int{}
+	for _, c := range cases {
+		kinds[c.ID] = c.Kind
+		counts[c.Kind]++
+	}
+	for _, kind := range []string{"planted", "reverted", "control"} {
+		if counts[kind] != 4 {
+			t.Errorf("shipped set holds %d %s cases, want 4", counts[kind], kind)
+		}
+	}
+
+	paired := map[string]bool{}
+	pairedKinds := map[string]int{}
+	for _, c := range cases {
+		if c.Kind != "control" {
+			continue
+		}
+		if !paired[c.PairsWith] {
+			pairedKinds[kinds[c.PairsWith]]++
+		}
+		paired[c.PairsWith] = true
+	}
+	if len(paired) != 4 {
+		t.Errorf("controls pair with %d different cases, want 4", len(paired))
+	}
+	for _, kind := range []string{"planted", "reverted"} {
+		if pairedKinds[kind] == 0 {
+			t.Errorf("no control pairs with a %s case", kind)
+		}
+	}
+}

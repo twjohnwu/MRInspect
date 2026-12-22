@@ -1,0 +1,48 @@
+diff --git a/testdata/quality-fixture/report/prepare.go b/testdata/quality-fixture/report/prepare.go
+new file mode 100644
+index 0000000..1462d8e
+--- /dev/null
++++ b/testdata/quality-fixture/report/prepare.go
+@@ -0,0 +1,42 @@
++// Package report prepares a model's code review answer for posting.
++package report
++
++import (
++	"fmt"
++	"strings"
++)
++
++// minLength is the length in bytes below which an answer cannot be a review.
++const minLength = 100
++
++// openings are the headings a report can start with.
++var openings = []string{"## Code Review", "# Code Review", "## Review", "### Summary"}
++
++// requiredSections must all appear in a report.
++var requiredSections = []string{"Findings", "Verdict"}
++
++// Prepare returns the report inside answer, ready to post as a comment.
++func Prepare(answer string) (string, error) {
++	text := strings.TrimSpace(trimIntro(answer))
++	if len(text) < minLength {
++		return "", fmt.Errorf("report has %d bytes, want at least %d", len(text), minLength)
++	}
++	for _, section := range requiredSections {
++		if !strings.Contains(text, section) {
++			return "", fmt.Errorf("report has no %q section", section)
++		}
++	}
++	return text, nil
++}
++
++// trimIntro drops the chatter a model writes before the report. The report
++// starts at its opening heading. An
++// answer without an opening heading is returned whole.
++func trimIntro(answer string) string {
++	for _, heading := range openings {
++		if start := strings.Index(answer, heading); start >= 0 {
++			return answer[start:]
++		}
++	}
++	return answer
++}
