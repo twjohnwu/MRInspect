@@ -68,25 +68,22 @@ func newlinePrefix(f *os.File) (string, error) {
 	return "\n", nil
 }
 
-// lineError is a failure to read a file that was already opened. Its Line
-// method tells a caller, through errors.As, where the reading stopped.
-type lineError struct {
-	line int
-	err  error
+// ReadError is a failure to read a file that was already opened.
+type ReadError struct {
+	Line int   // 1-based number of the line being read
+	Err  error // the underlying read error
 }
 
-func (e *lineError) Error() string { return fmt.Sprintf("line %d: %v", e.line, e.err) }
+func (e *ReadError) Error() string { return fmt.Sprintf("line %d: %v", e.Line, e.Err) }
 
 // Unwrap returns the underlying read error.
-func (e *lineError) Unwrap() error { return e.err }
-
-// Line returns the 1-based number of the line being read.
-func (e *lineError) Line() int { return e.line }
+func (e *ReadError) Unwrap() error { return e.Err }
 
 // ReadJSONLines calls fn for every non-blank line of the file at path, in
 // order; n is the 1-based line number, counting blank lines. A missing file
 // is not an error. An open error is returned as is; a read error is returned
-// with a Line() int method, after fn has seen everything read before it.
+// as a *ReadError, after fn has seen everything read before it, which can end
+// in a partial line.
 func ReadJSONLines(path string, fn func(n int, line []byte)) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -106,7 +103,7 @@ func ReadJSONLines(path string, fn func(n int, line []byte)) error {
 		}
 		if readErr != nil {
 			if !errors.Is(readErr, io.EOF) {
-				return &lineError{line: n, err: readErr}
+				return &ReadError{Line: n, Err: readErr}
 			}
 			return nil
 		}

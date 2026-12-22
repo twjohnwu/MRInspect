@@ -53,7 +53,7 @@ flowchart LR
   - 測試：`internal/qualityeval/run_test.go::TestRun_ReviewsThroughToolWithCaseData`、`::TestRun_CompletionRules`、`::TestRun_PacesEveryProviderRequest`
   - 驗證：`go test ./internal/qualityeval/ -run 'TestRun_ReviewsThroughToolWithCaseData|TestRun_CompletionRules|TestRun_PacesEveryProviderRequest' -count=1`
 
-- [ ] `S-07,S-08,S-09` [NEW] 存檔、接著跑、停止規則
+- [x] `S-07,S-08,S-09` [NEW] 存檔、接著跑、停止規則
   - 新增 `internal/qualityeval/run.go`、`state.go`。
   - 測試：`internal/qualityeval/state_test.go::TestState_ResumeRoundsAndStopRule`、`::TestState_WhatInvalidatesResults`、`::TestState_WriteFailureCancelUnreadable`
   - 驗證：`go test ./internal/qualityeval/ -run 'TestState_ResumeRoundsAndStopRule|TestState_WhatInvalidatesResults|TestState_WriteFailureCancelUnreadable' -count=1`

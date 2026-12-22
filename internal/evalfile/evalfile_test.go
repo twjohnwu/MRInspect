@@ -62,8 +62,8 @@ func TestReadJSONLines(t *testing.T) {
 			if (err != nil) != tc.wantErr {
 				t.Errorf("err = %v, want error %v", err, tc.wantErr)
 			}
-			var stopped interface{ Line() int }
-			if tc.wantErr && (!errors.As(err, &stopped) || stopped.Line() != 1) {
+			var stopped *ReadError
+			if tc.wantErr && (!errors.As(err, &stopped) || stopped.Line != 1 || stopped.Err == nil) {
 				t.Errorf("err = %v, want a read error at line 1", err)
 			}
 			if !slices.Equal(got, tc.want) {

@@ -105,10 +105,10 @@ func loadState(path string, log *slog.Logger) map[stateKey]Record {
 		}
 		state[rec.key()] = rec
 	})
-	var stopped interface{ Line() int }
+	var stopped *evalfile.ReadError
 	switch {
 	case errors.As(err, &stopped):
-		log.Warn("state file read stopped", "line", stopped.Line(), "error", errors.Unwrap(err))
+		log.Warn("state file read stopped", "line", stopped.Line, "error", stopped.Err)
 	case err != nil:
 		log.Warn("state file unreadable", "error", err)
 	}
