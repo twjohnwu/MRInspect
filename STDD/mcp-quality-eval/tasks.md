@@ -58,7 +58,7 @@ flowchart LR
   - 測試：`internal/qualityeval/state_test.go::TestState_ResumeRoundsAndStopRule`、`::TestState_WhatInvalidatesResults`、`::TestState_WriteFailureCancelUnreadable`
   - 驗證：`go test ./internal/qualityeval/ -run 'TestState_ResumeRoundsAndStopRule|TestState_WhatInvalidatesResults|TestState_WriteFailureCancelUnreadable' -count=1`
 
-- [ ] `S-11,S-12` [NEW] 報告與訊號
+- [x] `S-11,S-12` [NEW] 報告與訊號
   - 新增 `internal/qualityeval/report.go`。
   - 測試：`internal/qualityeval/report_test.go::TestReport_Numbers`、`::TestReport_SignalAndFiles`
   - 驗證：`go test ./internal/qualityeval/ -run 'TestReport_Numbers|TestReport_SignalAndFiles' -count=1`
