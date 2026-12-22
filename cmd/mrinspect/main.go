@@ -96,6 +96,13 @@ func main() {
 			stop()
 			os.Exit(code)
 		}
+		if toolOpts.Quality {
+			// Ctrl-C cancels the run so the incomplete report is still written.
+			qualityCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+			code := runQualityEval(qualityCtx, args, toolNames)
+			stop()
+			os.Exit(code)
+		}
 		flags := flag.NewFlagSet("eval", flag.ContinueOnError)
 		fixturesDir := flags.String("fixtures", "eval/fixtures", "directory containing evaluation fixtures")
 		reportPath := flags.String("report", "eval/REPORT.md", "evaluation report output path")

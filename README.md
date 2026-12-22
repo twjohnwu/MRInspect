@@ -7,6 +7,7 @@
 
 **Status:** v0.4.0, maintained by one person; no external adopters yet. Evidence of behaviour lives in [`eval/`](eval/) (qualitative, no scores).
 The tool-selection eval for the MCP server (`mrinspect eval -tools`) is described in [`eval/README.md`](eval/README.md).
+So is the review-quality eval (`mrinspect eval -quality`), which measures how many known defects `review_mr` finds.
 
 AI-powered merge request code review for GitLab, powered by Claude, Gemini, or OpenAI. MRInspect runs as a non-blocking CI/CD job: it reads your code diff, loads a team-specific review project, and posts a structured review comment directly to the MR — no human reviewer required for the first pass.
 
