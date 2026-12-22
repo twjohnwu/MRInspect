@@ -27,7 +27,7 @@ flowchart LR
   - 內容：依 design-be.md「共用工具要搬的函式」那張表搬移；`toolselecteval` 改成呼叫 `evalfile`。
   - 驗證：`go test ./internal/toolselecteval/ ./internal/evalfile/ -count=1`
 
-- [ ] `S-01` [MODIFY] 旗標
+- [x] `S-01` [MODIFY] 旗標
   - 改 `internal/toolselecteval/options.go:ParseOptions`：加 `-quality`；`-interval` 可搭配 `-quality`；回傳的 `Options` 多帶 `Quality` 與 `Modes` 兩個欄位。新增 `internal/qualityeval/options.go:ParseOptions`，呼叫前者再檢查 `-modes` 與 `-report`。`cmd/mrinspect/main.go` 的分派留到 `T9`。
   - 測試：`internal/qualityeval/options_test.go::TestOptions_FlagRules`
   - 驗證：`go test ./internal/qualityeval/ -run 'TestOptions_FlagRules' -count=1`

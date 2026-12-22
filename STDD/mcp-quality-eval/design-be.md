@@ -12,7 +12,7 @@ language: zh-TW
 |---|---|---|
 | `internal/evalfile/`（新） | 兩個 eval 共用的檔案工具：附加一行 JSON、逐行讀 JSON、限量讀檔、寫報告與 `.incomplete.md` | `REQ-05`、`REQ-06` |
 | `internal/toolselecteval/` | 改用 `evalfile`；`ParseOptions` 加 `-quality`，放寬 `-interval` | `REQ-01` |
-| `internal/qualityeval/options.go`（新） | `ParseOptions`：呼叫既有的解析（它回傳的 `Options` 新增 `Quality` 與 `Modes` 欄位），再檢查 `-modes` 與 `-report` | `REQ-01` |
+| `internal/qualityeval/options.go`（新） | `ParseOptions`：呼叫既有的解析（它回傳的 `Options` 新增 `Quality`、`Modes`、`ModesSet`、`ReportSet` 欄位；`-quality` 與 `-tools`、`-retrieval` 互斥的檢查也在那裡），再檢查 `-modes` 與 `-report` | `REQ-01` |
 | `internal/qualityeval/cases.go`（新） | `LoadCases`：讀題庫與 diff 檔，檢查 `REQ-04` 的規則 | `REQ-04` |
 | `internal/qualityeval/difffile.go`（新） | 把 unified diff 檔拆成每個檔案的改動與新檔行範圍 | `REQ-02`、`REQ-04` |
 | `internal/qualityeval/review.go`（新） | 組出行程內的 MCP server、由題庫提供資料的 GitLab client、包住 provider 的計數與間隔 | `REQ-02` |
