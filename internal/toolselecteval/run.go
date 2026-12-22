@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"mrinspect/internal/ai"
+	"mrinspect/internal/evalfile"
 	"mrinspect/internal/mcpserver"
 )
 
@@ -185,7 +186,7 @@ func (r *runner) attempt(ctx context.Context, v variant, q Question, run int) (*
 	}
 	rec := r.record(v, q, run, res)
 	r.consecutive = 0
-	if err := appendRecord(r.deps.StatePath, rec); err != nil {
+	if err := evalfile.AppendJSONLine(r.deps.StatePath, rec); err != nil {
 		return nil, err
 	}
 	return &rec, nil

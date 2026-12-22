@@ -2,11 +2,11 @@ package toolselecteval
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"mrinspect/internal/evalfile"
 )
 
 // normalVariant is the variant name of the unmodified tool definitions.
@@ -28,9 +28,6 @@ const (
 	resultIncomplete = "-"
 	rateUnavailable  = "n/a"
 )
-
-// incompleteSuffix replaces the report file's extension for an incomplete report.
-const incompleteSuffix = ".incomplete.md"
 
 // Header is the identifying information at the top of a report.
 type Header struct {
@@ -84,61 +81,14 @@ func BuildReport(header Header, result Result, opts Options) (text string, compl
 	return b.String(), incomplete == 0
 }
 
-// incompletePath is the .incomplete.md sibling of the report path.
-func incompletePath(path string) string {
-	return strings.TrimSuffix(path, filepath.Ext(path)) + incompleteSuffix
-}
-
-// ReportFilePath returns the path WriteReport writes for (path, complete):
-// path itself for a complete report, the .incomplete.md sibling otherwise.
+// ReportFilePath returns the path WriteReport writes for (path, complete).
 func ReportFilePath(path string, complete bool) string {
-	if complete {
-		return path
-	}
-	return incompletePath(path)
+	return evalfile.ReportFilePath(path, complete)
 }
 
-// WriteReport writes a complete report to path and removes the sibling
-// .incomplete.md; an incomplete one goes only to the .incomplete.md path.
+// WriteReport writes the report as evalfile.WriteReport does.
 func WriteReport(path, text string, complete bool) error {
-	sidecar := incompletePath(path)
-	if !complete {
-		return writeAtomic(sidecar, text)
-	}
-	if err := writeAtomic(path, text); err != nil {
-		return err
-	}
-	if err := os.Remove(sidecar); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("remove %s: %w", sidecar, err)
-	}
-	return nil
-}
-
-// writeAtomic writes text to a temp file in path's directory, then renames it.
-func writeAtomic(path, text string) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("create temp report: %w", err)
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.WriteString(text); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("write temp report: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("close temp report: %w", err)
-	}
-	if err := os.Chmod(tmpName, 0o644); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("chmod temp report: %w", err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("rename report to %s: %w", path, err)
-	}
-	return nil
+	return evalfile.WriteReport(path, text, complete)
 }
 
 // variantQuestions groups one variant's slots by question, in order of

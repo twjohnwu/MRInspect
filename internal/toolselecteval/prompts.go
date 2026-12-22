@@ -8,13 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
+	"io/fs"
 	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
+	"mrinspect/internal/evalfile"
 	"mrinspect/internal/mcpserver"
 )
 
@@ -49,9 +49,9 @@ type questionFields struct {
 // server's tool definitions. It refuses the whole bank on the first broken
 // question, so no request is sent for a malformed set.
 func LoadQuestions(path string, tools []mcpserver.ToolDefinition) ([]Question, error) {
-	data, err := readBounded(path)
+	data, err := evalfile.ReadBounded(path, maxQuestionsBytes)
 	if err != nil {
-		return nil, err
+		return nil, questionsError(err)
 	}
 	var nodes []yaml.Node
 	if err := yaml.Unmarshal(data, &nodes); err != nil {
@@ -81,22 +81,14 @@ func LoadQuestions(path string, tools []mcpserver.ToolDefinition) ([]Question, e
 	return questions, nil
 }
 
-// readBounded reads path, refusing a file larger than maxQuestionsBytes
-// without holding more than one byte past the limit.
-func readBounded(path string) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("toolselecteval: open questions: %w", err)
+// questionsError words a failure to read the question file. An open or read
+// error carries its operation name; the size refusal names the file itself.
+func questionsError(err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return fmt.Errorf("toolselecteval: %s questions: %w", pathErr.Op, err)
 	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxQuestionsBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("toolselecteval: read questions: %w", err)
-	}
-	if len(data) > maxQuestionsBytes {
-		return nil, fmt.Errorf("toolselecteval: %s is larger than %d bytes", path, maxQuestionsBytes)
-	}
-	return data, nil
+	return fmt.Errorf("toolselecteval: %w", err)
 }
 
 // argTypesByTool maps each tool name to its input schema's property types.

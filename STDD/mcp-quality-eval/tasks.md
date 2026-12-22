@@ -22,7 +22,7 @@ flowchart LR
 
 ## 任務
 
-- [ ] `T1` [INFRA] 把共用的檔案工具搬到 `internal/evalfile`
+- [x] `T1` [INFRA] 把共用的檔案工具搬到 `internal/evalfile`
   - 理由：純搬移，行為不變，由 `internal/toolselecteval` 既有的測試把關，沒有新的情境。
   - 內容：依 design-be.md「共用工具要搬的函式」那張表搬移；`toolselecteval` 改成呼叫 `evalfile`。
   - 驗證：`go test ./internal/toolselecteval/ ./internal/evalfile/ -count=1`
