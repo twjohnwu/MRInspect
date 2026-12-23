@@ -1,7 +1,7 @@
 ---
 status: approved
-approved_date: 2026-12-22
-approved_fingerprint: 17f5a52468e573eea50ac8e952cd94e7a8b4eef984825c9e40b32e034613d2db
+approved_date: 2026-12-23
+approved_fingerprint: a911377962cbb40160735e1329eab5f1e0b2cdcc95e8eb6c48269b4eb5d1a855
 design_ux_fingerprint: null
 language: zh-TW
 ---
@@ -132,6 +132,7 @@ flowchart LR
 - **對上。** 同檔案，且 finding 的範圍與區域的 `start_line` 到 `end_line`（含兩端）至少重疊一行。嚴重度不影響。
 - **recall。** 分子是所有完成的次裡被抓到的缺陷數；分母是「每個缺陷 × 它的題完成的次數」的總和。另外依 `planted`、`reverted` 各算一個。沒有結構化結果的次照算（那一次抓到 0 個）。
 - **警報率。** 算法與 recall 相同，但對象是對照題的區域。
+- **配對題 recall。** 算法與 recall 相同，但對象只有被某個對照題以 `pairs_with` 指向的缺陷題的區域。
 - **未對上的 finding。** 所有題上有行號、但沒有對上該題任何區域的 finding 數，依嚴重度分列。
 - **沒有行號。** 所有題上沒有行號的 finding 數，單獨一個數字，不進上一項。
 
@@ -245,10 +246,10 @@ flowchart LR
 
 1. **表頭。** 時間、provider、模型、模式、題數、每題次數、識別鍵裡那幾項審查設定的實際值；一行說明程式內建的 prompt 範本不在識別鍵內。
 2. **完成狀況。** 要求的次數、完成的次數、未完成的次數、沒有結構化結果的次數。有未完成時這一行以 `INCOMPLETE` 開頭。
-3. **recall 與警報率。** 整體 recall，`planted` 與 `reverted` 各一個，以及警報率；格式是「分子/分母（百分比）」，分母是 0 時寫 `n/a`。
+3. **recall 與警報率。** 整體 recall，`planted` 與 `reverted` 各一個，配對題 recall，以及警報率；格式是「分子/分母（百分比）」，分母是 0 時寫 `n/a`。
 4. **未對上的 finding。** 依嚴重度分列的數量，以及沒有行號的數量。
 5. **逐題表。** 每題一列：`id`、種類、區域數、每一次對上的區域數（未完成寫 `-`，沒有結構化結果寫 `none`）、未對上的數量。
-6. **訊號。** 一行結論，依下列順序判定：有未完成的次，或 recall 與警報率任一個的分母是 0，或所有完成的次裡沒有任何一筆有行號的 finding：`signal: unknown`；整體 recall 小於或等於警報率：`signal: none`，寫明這個量測分不出有缺陷與沒缺陷的程式；其他：`signal: yes`。
+6. **訊號。** 一行結論，依下列順序判定：有未完成的次，或配對題 recall 與警報率任一個的分母是 0，或所有完成的次裡沒有任何一筆有行號的 finding，或對照題與它們以 `pairs_with` 指向的題裡有任何一次完成但沒有結構化結果：`signal: unknown`；配對題 recall 小於或等於警報率：`signal: none`，寫明這個量測分不出有缺陷與沒缺陷的程式；其他：`signal: yes`。整體 recall 不參與判定。
 
 - 模型回傳的文字不進報告。
 - 所有要求的次都完成時，寫到 `-report` 的路徑，並刪除同名的 `.incomplete.md`（若存在）。有未完成時，寫到把副檔名換成 `.incomplete.md` 的路徑，不動 `-report` 路徑上既有的檔案。
@@ -256,10 +257,10 @@ flowchart LR
 
 ### S-11 報告的數字
 
-- GIVEN 3 題、每題 3 次、模式 `single` 的結果：一題 `planted` 有 2 個缺陷，三次分別抓到 2、1、0 個，另有 3 筆未對上的 finding（2 筆 `high`、1 筆 `low`）與 1 筆沒有行號的；一題 `reverted` 有 1 個缺陷，兩次抓到、一次未完成；一題 `control` 有 1 個區域，三次裡一次被對上，另有 2 筆未對上的 `medium`
+- GIVEN 3 題、每題 3 次、模式 `single` 的結果：一題 `planted` 有 2 個缺陷，三次分別抓到 2、1、0 個，另有 3 筆未對上的 finding（2 筆 `high`、1 筆 `low`）與 1 筆沒有行號的；一題 `reverted` 有 1 個缺陷，兩次抓到、一次未完成；一題 `control`（`pairs_with` 是那一題 `planted`）有 1 個區域，三次裡一次被對上，另有 2 筆未對上的 `medium`
 - WHEN 產生報告
 - THEN 完成狀況那一行以 `INCOMPLETE` 開頭，寫出要求 9 次、完成 8 次、未完成 1 次；
-  AND 整體 recall 是 `5/8`，`planted` 是 `3/6`，`reverted` 是 `2/2`，警報率是 `1/3`；
+  AND 整體 recall 是 `5/8`，`planted` 是 `3/6`，`reverted` 是 `2/2`，配對題 recall 是 `3/6`，警報率是 `1/3`；
   AND 未對上的 finding 列出 `high` 2、`medium` 2、`low` 1，沒有行號 1；
   AND 逐題表有 3 列，`reverted` 那一題有一格是 `-`；
   AND 訊號是 `signal: unknown`
@@ -268,11 +269,11 @@ flowchart LR
 
 ### S-12 訊號的結論與報告檔
 
-- GIVEN 五組全部完成的結果（整體 recall 對警報率）：`6/8` 對 `1/4`；`2/8` 對 `1/4`；`1/8` 對 `2/4`；`6/8` 而沒有任何對照題；`0/8` 對 `0/4` 而且所有的次都沒有任何有行號的 finding
+- GIVEN 七組全部完成的結果（配對題 recall 對警報率）：`6/8` 對 `1/4`；`2/8` 對 `1/4`；`1/8` 對 `2/4`；沒有任何對照題（整體 recall `6/8`）；`0/8` 對 `0/4` 而且所有的次都沒有任何有行號的 finding；`3/6` 對 `3/6` 而整體 recall 是 `9/12`；`6/8` 對 `1/4` 而且一題對照題有一次沒有結構化結果
 - WHEN 各產生並寫出一份報告；再以一組有未完成的結果寫一次
-- THEN 訊號依序是 `signal: yes`、`signal: none`、`signal: none`、`signal: unknown`、`signal: unknown`；
-  AND 前五份寫到 `-report` 的路徑；
-  AND 第六份寫到 `.incomplete.md`，`-report` 路徑上的檔案內容不變
+- THEN 訊號依序是 `signal: yes`、`signal: none`、`signal: none`、`signal: unknown`、`signal: unknown`、`signal: none`、`signal: unknown`；
+  AND 前七份寫到 `-report` 的路徑；
+  AND 第八份寫到 `.incomplete.md`，`-report` 路徑上的檔案內容不變
 - Test mapping: `internal/qualityeval/report_test.go::TestReport_SignalAndFiles`
 - Verification command: `go test ./internal/qualityeval/ -run 'TestReport_SignalAndFiles' -count=1`
 
@@ -284,7 +285,7 @@ flowchart LR
 - WHEN 執行 `mrinspect eval -quality`；額度用完就隔天以同一個指令接著跑，直到 exit code 為 0。同一批題連續兩天都未完成時停下，把那些題的 `id` 記在 tasks.md
 - THEN 人工確認：`eval/QUALITY.md` 沒有 `INCOMPLETE`；
   AND 逐題表有 12 列；
-  AND 把整體 recall、警報率、沒有行號的數量與 `signal` 的值記在 tasks.md
+  AND 把整體 recall、配對題 recall、警報率、沒有行號的數量與 `signal` 的值記在 tasks.md
 - Test mapping: manual
 - Verification command: `./bin/mrinspect eval -quality`
 
@@ -347,3 +348,4 @@ flowchart LR
 - REQ-06（第三輪）：SURVIVED。表頭加印審查設定的實際值。
 - 第四輪（三方）：2/3 成立（正確性、簡化成立；失敗模式不成立）。採納：multi 退回單一審查算未完成（S-03 第 10 種情況）；識別鍵補上 prompt 預算係數；專案設定目錄是 symlink 時先解析；findings 一律寫成陣列；寫明兩種略過標記；被刪除的檔案不能有區域。未採納並列為風險：`-report` 指到別的 `.md` 檔會蓋掉它（要打錯旗標才會發生）；回應被輸出上限截斷時 single 與 reflect 仍算完成、記為沒有結構化結果；手動驗證只跑預設的 single，multi 沒有用真實模型跑過。
 - 第三輪未採納的建議：finding 行範圍的寬度上限；S-02 的連線檢查擴到 reflect 與 multi；`-quality` 搭配 `-fixtures` 或 `-store` 時拒絕。
+- 整體審查之後（使用者核准的修訂）：REQ-03、REQ-06 修訂。訊號改用配對題 recall 對警報率判定；對照題或配對的缺陷題有任何一次沒有結構化結果時 `signal: unknown`。未採納：最小差距的門檻（12 題的樣本撐不起一個有依據的門檻值）。
