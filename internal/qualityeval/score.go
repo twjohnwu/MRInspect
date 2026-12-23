@@ -90,6 +90,9 @@ type Score struct {
 	// Planted and Reverted are the same over the cases of that kind only. The
 	// denominator of each is defects times completed runs of their case.
 	Recall, Planted, Reverted Rate
+	// Paired is the same as Recall, but only over the cases that a control case
+	// in the case list points to with PairsWith.
+	Paired Rate
 	// Alarm is the same over the regions of control cases.
 	Alarm Rate
 	// Unmatched counts, by severity as written, the findings with a usable line
@@ -100,10 +103,33 @@ type Score struct {
 	NoLine int
 }
 
-// Aggregate scores the completed runs. Each run adds its case's regions to the
-// denominators of the case's kind, even when it has no findings. A case of any
-// other kind adds only to Unmatched and NoLine.
+// pairedIDs is the set of case ids that the control cases among cases point to.
+func pairedIDs(cases []Case) map[string]bool {
+	ids := map[string]bool{}
+	for _, c := range cases {
+		if c.Kind == kindControl && c.PairsWith != "" {
+			ids[c.PairsWith] = true
+		}
+	}
+	return ids
+}
+
+// Aggregate is AggregateFor with the cases of the runs as the case list.
 func Aggregate(runs []ScoredRun) Score {
+	cases := make([]Case, len(runs))
+	for i, run := range runs {
+		cases[i] = run.Case
+	}
+	return AggregateFor(cases, runs)
+}
+
+// AggregateFor scores the completed runs. Each run adds its case's regions to
+// the denominators of the case's kind, even when it has no findings. A case of
+// any other kind adds only to Unmatched and NoLine. The pairing comes from cases,
+// so a control case without a completed run still pairs its target.
+func AggregateFor(cases []Case, runs []ScoredRun) Score {
+	paired := pairedIDs(cases)
+
 	s := Score{Unmatched: map[string]int{}}
 	for _, run := range runs {
 		m := MatchFindings(run.Case.Regions, run.Findings)
@@ -113,13 +139,19 @@ func Aggregate(runs []ScoredRun) Score {
 				hits.Num++
 			}
 		}
+		var pairedHits Rate // none unless a control case points to this one
+		if paired[run.Case.ID] {
+			pairedHits = hits
+		}
 		switch run.Case.Kind {
 		case kindPlanted:
 			s.Recall.add(hits)
 			s.Planted.add(hits)
+			s.Paired.add(pairedHits)
 		case kindReverted:
 			s.Recall.add(hits)
 			s.Reverted.add(hits)
+			s.Paired.add(pairedHits)
 		case kindControl:
 			s.Alarm.add(hits)
 		}

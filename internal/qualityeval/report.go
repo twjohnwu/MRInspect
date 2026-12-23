@@ -19,9 +19,9 @@ const (
 
 // signalNotes is the sentence printed under each conclusion.
 var signalNotes = map[string]string{
-	signalYes:     "整體 recall 高於警報率。",
-	signalNone:    "整體 recall 不高於警報率：這個量測分不出有缺陷與沒缺陷的程式。",
-	signalUnknown: "有未完成的次、recall 或警報率的分母是 0，或沒有任何有行號的 finding，無法判定。",
+	signalYes:     "配對題 recall 高於警報率。",
+	signalNone:    "配對題 recall 不高於警報率：這個量測分不出有缺陷與沒缺陷的程式。",
+	signalUnknown: "有未完成的次、配對題 recall 或警報率的分母是 0、沒有任何有行號的 finding，或對照題與它們指向的題裡有任何一次缺少結構化結果，無法判定。",
 }
 
 // The fixed words of the report.
@@ -45,6 +45,7 @@ const (
 	tableColumns    = "| id | 種類 | 區域數 | 每一次對上的區域數 | 未對上的數量 |\n|---|---|---|---|---|"
 	valueUnset      = "（未設定）"
 	labelRecall     = "整體 recall"
+	labelPaired     = "配對題 recall"
 	labelAlarm      = "警報率"
 	labelOther      = "其他"
 	labelNoLine     = "沒有行號"
@@ -95,6 +96,7 @@ type modeTally struct {
 	missing      []string // one list item per incomplete run
 	scored       []ScoredRun
 	lined        bool     // some complete run has a finding with a line
+	unreadable   bool     // some complete run that the signal rests on is unstructured
 	rows         []string // the per-case table
 }
 
@@ -113,7 +115,7 @@ func BuildReport(in ReportInput) Report {
 	report := Report{Complete: len(in.Cases) > 0 && len(in.Modes) > 0 && in.Runs >= 1}
 	for _, mode := range in.Modes {
 		t := tallyMode(in, mode, slots)
-		score := Aggregate(t.scored)
+		score := AggregateFor(in.Cases, t.scored)
 		signal := signalOf(t, score)
 
 		b.WriteString("\n" + modeHeading + mode + "\n")
@@ -142,7 +144,9 @@ func WriteReport(path string, r Report) (string, error) {
 // tallyMode walks every requested run of mode, case by case.
 func tallyMode(in ReportInput, mode string, slots map[slotID]Slot) modeTally {
 	var t modeTally
+	paired := pairedIDs(in.Cases)
 	for _, c := range in.Cases {
+		decides := c.Kind == kindControl || paired[c.ID]
 		cells := make([]string, 0, max(in.Runs, 0))
 		unmatched := 0
 		for run := 1; run <= in.Runs; run++ {
@@ -156,6 +160,7 @@ func tallyMode(in ReportInput, mode string, slots map[slotID]Slot) modeTally {
 				cells = append(cells, cellIncomplete)
 				continue
 			}
+			t.unreadable = t.unreadable || decides && !s.Structured
 			m := MatchFindings(c.Regions, s.Findings)
 			unmatched += len(m.Unmatched)
 			cells = append(cells, t.add(c, s, m))
@@ -183,13 +188,15 @@ func (t *modeTally) add(c Case, s Slot, m Match) string {
 	return strconv.Itoa(hits)
 }
 
-// signalOf applies the rules of REQ-06 in order. The two rates are compared as
-// exact fractions, so rounding cannot change the conclusion.
+// signalOf applies the rules of REQ-06 in order. The overall recall takes no
+// part: only a defect case with a control case can show that the review tells
+// them apart. The two rates are compared as exact fractions, so rounding cannot
+// change the conclusion.
 func signalOf(t modeTally, s Score) string {
 	switch {
-	case len(t.missing) > 0 || s.Recall.Den == 0 || s.Alarm.Den == 0 || !t.lined:
+	case len(t.missing) > 0 || s.Paired.Den == 0 || s.Alarm.Den == 0 || !t.lined || t.unreadable:
 		return signalUnknown
-	case s.Recall.Num*s.Alarm.Den <= s.Alarm.Num*s.Recall.Den:
+	case s.Paired.Num*s.Alarm.Den <= s.Alarm.Num*s.Paired.Den:
 		return signalNone
 	default:
 		return signalYes
@@ -230,12 +237,13 @@ func writeCompletion(b *strings.Builder, t modeTally) {
 	}
 }
 
-// writeRates writes the three recall rates and the alarm rate.
+// writeRates writes the four recall rates and the alarm rate.
 func writeRates(b *strings.Builder, s Score) {
 	b.WriteString("\n" + ratesHeading + "\n\n")
 	writeItem(b, labelRecall, shownFraction(s.Recall))
 	writeItem(b, kindPlanted, shownFraction(s.Planted))
 	writeItem(b, kindReverted, shownFraction(s.Reverted))
+	writeItem(b, labelPaired, shownFraction(s.Paired))
 	writeItem(b, labelAlarm, shownFraction(s.Alarm))
 }
 

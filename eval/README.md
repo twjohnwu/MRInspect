@@ -236,6 +236,8 @@ the labelled range; the severity does not matter.
 
 - **Recall** (`整體 recall`): how many labelled defects were found, over all
   complete runs, with separate figures for `planted` and `reverted`.
+- **Paired recall** (`配對題 recall`): the same calculation on the defect cases
+  that a `control` case points to with `pairs_with`, and no others.
 - **Alarm rate** (`警報率`): the same calculation on the `control` cases, where
   the labelled code is correct.
 - **Unmatched findings** (`未對上的 finding`): counts by severity. They are not
@@ -244,17 +246,32 @@ the labelled range; the severity does not matter.
 - **Per case** (`逐題表`): labels matched in each run. `-` means the run is
   incomplete; `none` means the review returned no structured findings.
 - **`signal` line**, decided in this order: `signal: unknown` if a run is
-  incomplete, recall or the alarm rate has nothing to count, or no finding has a
-  line number; `signal: none` if recall is not higher than the alarm rate;
-  otherwise `signal: yes`. `none` means the measurement cannot tell defective
-  code from correct code, so do not quote the recall. The value does not change
-  the exit code.
+  incomplete, paired recall or the alarm rate has nothing to count, no finding
+  has a line number, or a complete run of a `control` case or of a case it
+  points to has no structured findings; `signal: none` if paired recall is not
+  higher than the alarm rate; otherwise `signal: yes`. `none` means the
+  measurement cannot tell defective code from correct code, so do not quote the
+  recall. Overall recall takes no part. The value does not change the exit code.
+
+A stored complete run without structured findings (`none` in the per-case
+table) on a `control` case, or on a case one points to, keeps the signal at
+`unknown`: the run counts as complete, so it is reused and not sent again. To
+send it again, remove that run's line (the one with its `provider`, `model`,
+`mode`, `case` and `run`) from `.mrinspect-eval/quality.jsonl` and repeat the
+command. Remove the line whose `input` value matches the current run's key: a
+settings or projects change leaves older lines with other `input` values, and
+removing those resends nothing.
 
 ### Known limits of the quality check
 
 - The case set is small: with 8 defective cases, one case moves recall by more
-  than 10 points. Use the number to compare before and after a prompt change,
-  not as an absolute score.
+  than 10 points. The signal rests on the 4 paired cases and their 4 controls,
+  where one case moves either rate by 25 points, and no minimum gap is required,
+  so `signal: yes` can come from a single hit. Use the numbers to compare before
+  and after a prompt change, not as an absolute score.
+- The defective cases without a `control` case count in overall recall only.
+  Nothing shows whether a hit there is more than a finding the review would also
+  raise on the correct code.
 - The model fills in the line numbers and is not told whether they refer to the
   old or the new file, so a correct finding can miss its label. This affects the
   `reverted` cases most.

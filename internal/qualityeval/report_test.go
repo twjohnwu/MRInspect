@@ -98,14 +98,17 @@ func checkValues(t *testing.T, lines []string, want map[string]string) {
 
 var shownRate = regexp.MustCompile(`^(\d+/\d+)（(\d+(?:\.\d+)?)%）$`)
 
-// checkRates checks the four rates. The spec does not say how a percentage is
+// checkRates checks the five rates. The spec does not say how a percentage is
 // rounded, so any rounding to a whole percent or finer passes.
-func checkRates(t *testing.T, lines []string, recall, planted, reverted, alarm Rate) {
+func checkRates(t *testing.T, lines []string, recall, planted, reverted, paired, alarm Rate) {
 	t.Helper()
 	for _, tc := range []struct {
 		label string
 		want  Rate
-	}{{"整體 recall", recall}, {"planted", planted}, {"reverted", reverted}, {"警報率", alarm}} {
+	}{
+		{"整體 recall", recall}, {"planted", planted}, {"reverted", reverted},
+		{"配對題 recall", paired}, {"警報率", alarm},
+	} {
 		got := reportValue(t, lines, tc.label)
 		if tc.want.Den == 0 {
 			if got != "n/a" {
@@ -207,6 +210,13 @@ func regionCase(id, kind string, n int) Case {
 	return reportCase(id, kind, files...)
 }
 
+// controlCase is a control regionCase that points to the case pairsWith.
+func controlCase(id, pairsWith string, n int) Case {
+	c := regionCase(id, kindControl, n)
+	c.PairsWith = pairsWith
+	return c
+}
+
 // reviewed is a complete slot of c whose findings hit its first n regions,
 // followed by extra.
 func reviewed(c Case, n int, extra ...Finding) Slot {
@@ -251,6 +261,7 @@ func scenarioInput() ReportInput {
 	planted := reportCase("planted-two", kindPlanted, "x.go", "y.go")
 	reverted := reportCase("reverted-one", kindReverted, "z.go")
 	control := reportCase("control-one", kindControl, "c.go")
+	control.PairsWith = planted.ID
 	return reportInput(3, []Case{planted, reverted, control},
 		slotsOf(modeSingle, planted,
 			reviewed(planted, 2, graded("high", "x.go", 30), noLineFinding("x.go")),
@@ -310,7 +321,7 @@ func TestReport_Numbers(t *testing.T) {
 	})
 	t.Run("rates", func(t *testing.T) {
 		_, groups := parseReport(t, report.Markdown, 1)
-		checkRates(t, groups[0].sections[sectionRates], Rate{5, 8}, Rate{3, 6}, Rate{2, 2}, Rate{1, 3})
+		checkRates(t, groups[0].sections[sectionRates], Rate{5, 8}, Rate{3, 6}, Rate{2, 2}, Rate{3, 6}, Rate{1, 3})
 	})
 	t.Run("unmatched findings", func(t *testing.T) {
 		_, groups := parseReport(t, report.Markdown, 1)
@@ -334,61 +345,52 @@ func TestReport_Numbers(t *testing.T) {
 
 // signalTest is one result and the conclusion REQ-06 gives it.
 type signalTest struct {
-	name          string
-	in            ReportInput
-	recall, alarm Rate // what the fixture is meant to score
-	incomplete    bool
-	want          string
+	name                  string
+	in                    ReportInput
+	recall, paired, alarm Rate // what the fixture is meant to score
+	incomplete            bool
+	want                  string
 }
 
-// fourRuns is four runs of a planted, a reverted and a control case with one
-// region each. The numbers say how many runs hit; extra goes into every run of
-// the planted case.
-func fourRuns(planted, reverted, control int, extra ...Finding) ReportInput {
-	cases := []Case{regionCase("p", kindPlanted, 1), regionCase("r", kindReverted, 1), regionCase("c", kindControl, 1)}
-	var slots [][]Slot
-	for i, hitRuns := range []int{planted, reverted, control} {
-		var runs []Slot
-		for run := range 4 {
-			s := reviewed(cases[i], 0)
-			if run < hitRuns {
-				s = reviewed(cases[i], 1)
-			}
-			if i == 0 {
-				s.Findings = append(s.Findings, extra...)
-			}
-			runs = append(runs, s)
-		}
-		slots = append(slots, slotsOf(modeSingle, cases[i], runs...))
-	}
-	return reportInput(4, cases, slots...)
-}
-
-// oneRun is one run of a planted and a control case with that many regions,
-// of which the first are hit.
-func oneRun(planted, control Rate) ReportInput {
-	p, c := regionCase("p", kindPlanted, planted.Den), regionCase("c", kindControl, control.Den)
-	return reportInput(1, []Case{p, c},
-		slotsOf(modeSingle, p, reviewed(p, planted.Num)), slotsOf(modeSingle, c, reviewed(c, control.Num)))
-}
-
-// withoutKind drops the cases of the given kinds and their slots.
-func withoutKind(in ReportInput, kinds ...string) ReportInput {
+// rated is complete runs of a planted case p, a reverted case r and a control
+// case c that points to p: p scores paired, r scores unpaired, c scores alarm.
+// Each denominator is a multiple of runs, and a case whose denominator is 0 is
+// left out. The hits fill the first runs; extra goes into every run of p.
+func rated(runs int, paired, unpaired, alarm Rate, extra ...Finding) ReportInput {
 	var cases []Case
-	for _, c := range in.Cases {
-		if !slices.Contains(kinds, c.Kind) {
-			cases = append(cases, c)
+	var slots [][]Slot
+	add := func(c Case, hits int, extra ...Finding) {
+		if len(c.Regions) == 0 {
+			return
+		}
+		var reviews []Slot
+		for range runs {
+			n := min(hits, len(c.Regions))
+			hits -= n
+			reviews = append(reviews, reviewed(c, n, extra...))
+		}
+		cases, slots = append(cases, c), append(slots, slotsOf(modeSingle, c, reviews...))
+	}
+	add(regionCase("p", kindPlanted, paired.Den/runs), paired.Num, extra...)
+	add(regionCase("r", kindReverted, unpaired.Den/runs), unpaired.Num)
+	add(controlCase("c", "p", alarm.Den/runs), alarm.Num)
+	return reportInput(runs, cases, slots...)
+}
+
+// lastUnstructured makes the last run of the case id one that completed without
+// structured findings.
+func lastUnstructured(in ReportInput, id string) ReportInput {
+	slots := in.Result.Slots
+	for i := range slots {
+		if slots[i].CaseID == id && slots[i].Run == in.Runs {
+			slots[i].Structured, slots[i].Findings = false, []Finding{}
 		}
 	}
-	in.Cases = cases
-	in.Result.Slots = slices.DeleteFunc(in.Result.Slots, func(s Slot) bool {
-		return !slices.ContainsFunc(cases, func(c Case) bool { return c.ID == s.CaseID })
-	})
 	return in
 }
 
 // checkScored fails when the complete slots of in do not score as intended.
-func checkScored(t *testing.T, in ReportInput, recall, alarm Rate) {
+func checkScored(t *testing.T, in ReportInput, recall, paired, alarm Rate) {
 	t.Helper()
 	var runs []ScoredRun
 	for _, s := range in.Result.Slots {
@@ -397,45 +399,55 @@ func checkScored(t *testing.T, in ReportInput, recall, alarm Rate) {
 			runs = append(runs, ScoredRun{Case: in.Cases[i], Findings: s.Findings})
 		}
 	}
-	if got := Aggregate(runs); got.Recall != recall || got.Alarm != alarm {
-		t.Fatalf("the fixture scores recall %v and alarm %v, want %v and %v", got.Recall, got.Alarm, recall, alarm)
+	if got := Aggregate(runs); got.Recall != recall || got.Paired != paired || got.Alarm != alarm {
+		t.Fatalf("the fixture scores recall %v, paired %v and alarm %v, want %v, %v and %v",
+			got.Recall, got.Paired, got.Alarm, recall, paired, alarm)
 	}
 }
 
 // TestReport_SignalAndFiles covers REQ-06 / S-12: the conclusion for each
 // signal rule, and which file a complete or incomplete report goes to.
 func TestReport_SignalAndFiles(t *testing.T) {
-	oneMissing := fourRuns(3, 3, 1)
+	oneMissing := rated(4, Rate{6, 8}, Rate{}, Rate{1, 4})
 	last := len(oneMissing.Result.Slots) - 1
 	oneMissing.Result.Slots[last] = Slot{CaseID: "c", Mode: modeSingle, Run: 4, Reason: reasonNotRun}
 
-	stopped := fourRuns(3, 3, 1)
+	stopped := rated(4, Rate{6, 8}, Rate{}, Rate{1, 4})
 	stopped.Result.Stopped = stoppedCancelled
 
 	tests := []signalTest{
-		// The five results of S-12.
-		{name: "recall above alarm", in: fourRuns(3, 3, 1), recall: Rate{6, 8}, alarm: Rate{1, 4}, want: "yes"},
-		{name: "recall equal to alarm", in: fourRuns(1, 1, 1), recall: Rate{2, 8}, alarm: Rate{1, 4}, want: "none"},
-		{name: "recall below alarm", in: fourRuns(1, 0, 2), recall: Rate{1, 8}, alarm: Rate{2, 4}, want: "none"},
-		{name: "no control case", in: withoutKind(fourRuns(3, 3, 0), kindControl), recall: Rate{6, 8}, want: "unknown"},
-		{name: "no finding with a line", in: fourRuns(0, 0, 0, noLineFinding("p-1.go")),
-			recall: Rate{0, 8}, alarm: Rate{0, 4}, want: "unknown"},
+		// The seven complete results of S-12, then its incomplete one.
+		{name: "paired recall above alarm", in: rated(4, Rate{6, 8}, Rate{}, Rate{1, 4}),
+			recall: Rate{6, 8}, paired: Rate{6, 8}, alarm: Rate{1, 4}, want: "yes"},
+		{name: "paired recall equal to alarm", in: rated(4, Rate{2, 8}, Rate{}, Rate{1, 4}),
+			recall: Rate{2, 8}, paired: Rate{2, 8}, alarm: Rate{1, 4}, want: "none"},
+		{name: "paired recall below alarm", in: rated(4, Rate{1, 8}, Rate{}, Rate{2, 4}),
+			recall: Rate{1, 8}, paired: Rate{1, 8}, alarm: Rate{2, 4}, want: "none"},
+		{name: "no control case", in: rated(4, Rate{3, 4}, Rate{3, 4}, Rate{}), recall: Rate{6, 8}, want: "unknown"},
+		{name: "no finding with a line", in: rated(4, Rate{0, 8}, Rate{}, Rate{0, 4}, noLineFinding("p-1.go")),
+			recall: Rate{0, 8}, paired: Rate{0, 8}, alarm: Rate{0, 4}, want: "unknown"},
+		{name: "only overall recall above alarm", in: rated(3, Rate{3, 6}, Rate{6, 6}, Rate{3, 6}),
+			recall: Rate{9, 12}, paired: Rate{3, 6}, alarm: Rate{3, 6}, want: "none"},
+		{name: "unstructured run of a control case", in: lastUnstructured(rated(4, Rate{6, 8}, Rate{}, Rate{1, 4}), "c"),
+			recall: Rate{6, 8}, paired: Rate{6, 8}, alarm: Rate{1, 4}, want: "unknown"},
+		{name: "one incomplete run", in: oneMissing,
+			recall: Rate{6, 8}, paired: Rate{6, 8}, alarm: Rate{1, 3}, incomplete: true, want: "unknown"},
 
-		{name: "no finding at all", in: fourRuns(0, 0, 0), recall: Rate{0, 8}, alarm: Rate{0, 4}, want: "unknown"},
-		{name: "only unmatched findings with a line", in: fourRuns(0, 0, 0, finding("p-1.go", 30)),
-			recall: Rate{0, 8}, alarm: Rate{0, 4}, want: "none"},
-		{name: "only control cases", in: withoutKind(fourRuns(0, 0, 1), kindPlanted, kindReverted),
-			alarm: Rate{1, 4}, want: "unknown"},
-		{name: "no reverted case", in: withoutKind(fourRuns(3, 0, 1), kindReverted),
-			recall: Rate{3, 4}, alarm: Rate{1, 4}, want: "yes"},
-		{name: "above by less than a percent", in: oneRun(Rate{5, 11}, Rate{14, 31}),
-			recall: Rate{5, 11}, alarm: Rate{14, 31}, want: "yes"},
-		{name: "one incomplete run", in: oneMissing, recall: Rate{6, 8}, alarm: Rate{1, 3}, incomplete: true, want: "unknown"},
-		{name: "stopped after every run completed", in: stopped, recall: Rate{6, 8}, alarm: Rate{1, 4}, want: "yes"},
+		{name: "no finding at all", in: rated(4, Rate{0, 8}, Rate{}, Rate{0, 4}),
+			recall: Rate{0, 8}, paired: Rate{0, 8}, alarm: Rate{0, 4}, want: "unknown"},
+		{name: "only unmatched findings with a line", in: rated(4, Rate{0, 8}, Rate{}, Rate{0, 4}, finding("p-1.go", 30)),
+			recall: Rate{0, 8}, paired: Rate{0, 8}, alarm: Rate{0, 4}, want: "none"},
+		{name: "only control cases", in: rated(4, Rate{}, Rate{}, Rate{1, 4}), alarm: Rate{1, 4}, want: "unknown"},
+		{name: "no reverted case", in: rated(4, Rate{3, 4}, Rate{}, Rate{1, 4}),
+			recall: Rate{3, 4}, paired: Rate{3, 4}, alarm: Rate{1, 4}, want: "yes"},
+		{name: "above by less than a percent", in: rated(1, Rate{5, 11}, Rate{}, Rate{14, 31}),
+			recall: Rate{5, 11}, paired: Rate{5, 11}, alarm: Rate{14, 31}, want: "yes"},
+		{name: "stopped after every run completed", in: stopped,
+			recall: Rate{6, 8}, paired: Rate{6, 8}, alarm: Rate{1, 4}, want: "yes"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			checkScored(t, tc.in, tc.recall, tc.alarm)
+			checkScored(t, tc.in, tc.recall, tc.paired, tc.alarm)
 			report := BuildReport(tc.in)
 
 			if want := []ModeSignal{{modeSingle, tc.want}}; !slices.Equal(report.Signals, want) {
@@ -518,7 +530,7 @@ func checkWritten(t *testing.T, path string, r Report, want string, others ...st
 // severityReport is the report of one planted run with a hit and the given
 // unmatched findings.
 func severityReport(unmatched ...Finding) Report {
-	p, c := regionCase("p", kindPlanted, 1), regionCase("c", kindControl, 1)
+	p, c := regionCase("p", kindPlanted, 1), controlCase("c", "p", 1)
 	return BuildReport(reportInput(1, []Case{p, c},
 		slotsOf(modeSingle, p, reviewed(p, 1, unmatched...)), slotsOf(modeSingle, c, reviewed(c, 0))))
 }
@@ -547,7 +559,7 @@ func checkUnmatchedTotal(t *testing.T, lines []string, want int) {
 // S-12 have no row for.
 func TestReport_RulesWithoutScenarioRows(t *testing.T) {
 	t.Run("one group per mode", func(t *testing.T) {
-		p, c := regionCase("p", kindPlanted, 1), regionCase("c", kindControl, 1)
+		p, c := regionCase("p", kindPlanted, 1), controlCase("c", "p", 1)
 		in := reportInput(2, []Case{p, c},
 			slotsOf(modeReflect, p, reviewed(p, 1), reviewed(p, 0, graded("low", "p-1.go", 30))),
 			slotsOf(modeReflect, c, reviewed(c, 0), notReviewed("partial result")),
@@ -574,8 +586,8 @@ func TestReport_RulesWithoutScenarioRows(t *testing.T) {
 		reflect, single := groups[0].sections, groups[1].sections
 		checkStatus(t, reflect[sectionStatus], 4, 3, 1, 0)
 		checkStatus(t, single[sectionStatus], 4, 4, 0, 0)
-		checkRates(t, reflect[sectionRates], Rate{1, 2}, Rate{1, 2}, Rate{}, Rate{0, 1})
-		checkRates(t, single[sectionRates], Rate{2, 2}, Rate{2, 2}, Rate{}, Rate{1, 2})
+		checkRates(t, reflect[sectionRates], Rate{1, 2}, Rate{1, 2}, Rate{}, Rate{1, 2}, Rate{0, 1})
+		checkRates(t, single[sectionRates], Rate{2, 2}, Rate{2, 2}, Rate{}, Rate{2, 2}, Rate{1, 2})
 		checkUnmatchedTotal(t, reflect[sectionUnmatched], 1)
 		checkUnmatchedTotal(t, single[sectionUnmatched], 0)
 		checkTable(t, reflect[sectionTable], "p planted 1 1 0 1", "c control 1 0 - 0")
@@ -583,7 +595,7 @@ func TestReport_RulesWithoutScenarioRows(t *testing.T) {
 	})
 
 	t.Run("run without structured findings", func(t *testing.T) {
-		p, c := regionCase("p", kindPlanted, 1), regionCase("c", kindControl, 1)
+		p, c := regionCase("p", kindPlanted, 1), controlCase("c", "p", 1)
 		unstructured := reviewed(p, 0)
 		unstructured.Structured = false
 		report := BuildReport(reportInput(2, []Case{p, c},
@@ -595,8 +607,9 @@ func TestReport_RulesWithoutScenarioRows(t *testing.T) {
 		}
 		_, groups := parseReport(t, report.Markdown, 1)
 		checkStatus(t, groups[0].sections[sectionStatus], 4, 4, 0, 1)
-		checkRates(t, groups[0].sections[sectionRates], Rate{1, 2}, Rate{1, 2}, Rate{}, Rate{0, 2})
+		checkRates(t, groups[0].sections[sectionRates], Rate{1, 2}, Rate{1, 2}, Rate{}, Rate{1, 2}, Rate{0, 2})
 		checkTable(t, groups[0].sections[sectionTable], "p planted 1 none 1 0", "c control 1 0 0 0")
+		checkSignal(t, groups[0], "unknown")
 	})
 
 	t.Run("unknown severity is counted", func(t *testing.T) {
@@ -668,7 +681,7 @@ func TestReport_RulesWithoutScenarioRows(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, groups := parseReport(t, BuildReport(tc.in).Markdown, 1)
 			checkStatus(t, groups[0].sections[sectionStatus], tc.incomplete, 0, tc.incomplete, 0)
-			checkRates(t, groups[0].sections[sectionRates], Rate{}, Rate{}, Rate{}, Rate{})
+			checkRates(t, groups[0].sections[sectionRates], Rate{}, Rate{}, Rate{}, Rate{}, Rate{})
 			checkTable(t, groups[0].sections[sectionTable], tc.rows...)
 			checkSignal(t, groups[0], "unknown")
 		})
