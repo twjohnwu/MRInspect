@@ -108,10 +108,8 @@ func newPromptDir(s setup, started time.Time) promptDir {
 	}
 	for _, l := range s.lanes {
 		content.manifest.LaneOrder = append(content.manifest.LaneOrder, l.ID)
-		if l.Enabled {
-			content.manifest.EnabledLanes = append(content.manifest.EnabledLanes, l.ID)
-		}
 	}
+	content.manifest.EnabledLanes = s.enabledLaneIDs()
 	return content
 }
 
@@ -119,16 +117,7 @@ func newPromptDir(s setup, started time.Time) promptDir {
 // records, and returns the requests the review made.
 func recordRequests(ctx context.Context, s setup, c qualityeval.Case) ([]request, error) {
 	provider := &promptRecorder{}
-	out, err := qualityeval.ReviewOnce(ctx, qualityeval.ReviewDeps{
-		Cfg:         &s.cfg,
-		Provider:    provider,
-		ProjectsDir: s.cfg.Projects.Directory,
-		// No interval: nothing is sent, so there is nothing to pace.
-		Pacer: qualityeval.NewPacer(0, time.Now, func(ctx context.Context, _ time.Duration) error {
-			return ctx.Err()
-		}),
-		Logger: s.log,
-	}, c, multiMode)
+	out, err := s.review(ctx, provider, c, multiMode)
 	if err != nil {
 		return nil, err
 	}
@@ -140,26 +129,24 @@ func recordRequests(ctx context.Context, s setup, c qualityeval.Case) ([]request
 	return provider.requests, nil
 }
 
-// add takes the requests of one case. The provider is not told the lane: the
-// review runs one lane at a time, once each and in declared order, so the nth
-// request is that of the nth enabled lane. That holds only when there is one
-// request per enabled lane.
+// add takes the requests of one case.
 func (d *promptDir) add(caseID, input string, requests []request) error {
 	enabled := d.manifest.EnabledLanes
-	if len(requests) != len(enabled) {
-		return fmt.Errorf("the review made %d requests for %d enabled lanes", len(requests), len(enabled))
+	if err := checkRequestCount(enabled, len(requests)); err != nil {
+		return err
 	}
 	entry := manifestCase{ID: caseID, Input: input}
 	for i, r := range requests {
+		id, _ := requestLane(enabled, i) // in range: the count was checked
 		if !utf8.ValidString(r.prompt) {
-			return fmt.Errorf("the prompt of lane %s is not valid UTF-8", enabled[i])
+			return fmt.Errorf("the prompt of lane %s is not valid UTF-8", id)
 		}
 		// Case and lane IDs are plain tokens; their loaders refuse any other.
-		file := path.Join(caseID, enabled[i]+".txt")
+		file := path.Join(caseID, id+".txt")
 		sum := sha256.Sum256([]byte(r.prompt))
 		d.prompts[file] = r.prompt
 		entry.Prompts = append(entry.Prompts, manifestPrompt{
-			Lane: enabled[i], Model: r.model, File: file, SHA256: hex.EncodeToString(sum[:]),
+			Lane: id, Model: r.model, File: file, SHA256: hex.EncodeToString(sum[:]),
 		})
 	}
 	d.manifest.Cases = append(d.manifest.Cases, entry)

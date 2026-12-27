@@ -209,6 +209,19 @@ func (i toolItem) finding() Finding {
 	return Finding{File: cutPath(i.File), Line: i.Line, EndLine: i.EndLine, Severity: i.Severity}
 }
 
+// StateFindings converts merged lane findings to the state file's form, the way
+// ReviewOnce gets them from the review tool: the block fields, cleaned as tool
+// items and with the path cut. The result is never nil.
+func StateFindings(merged []lane.MergedFinding) []Finding {
+	items := mcpserver.ToItems(reviewer.BlockFindings(reviewer.FindingsResult{Findings: merged}))
+	findings := make([]Finding, 0, len(items))
+	for _, f := range items {
+		item := toolItem{File: f.File, Line: f.Line, EndLine: f.EndLine, Severity: f.Severity}
+		findings = append(findings, item.finding())
+	}
+	return findings
+}
+
 // cutPath shortens path to maxFindingPathBytes without splitting a character.
 func cutPath(path string) string {
 	if len(path) <= maxFindingPathBytes {

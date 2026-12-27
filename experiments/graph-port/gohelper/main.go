@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,15 +18,23 @@ const (
 	// value, and no provider that could use one is ever built.
 	placeholderKey = "gohelper-placeholder-key"
 
-	usage = "usage: gohelper dump [-cases <file>] [-diffs <dir>] <dir>"
+	usage = `usage: gohelper dump [-cases <file>] [-diffs <dir>] <dir>
+       gohelper parse < request.json
+       gohelper merge < request.json
+       gohelper replay [-cases <file>] [-diffs <dir>] <case> <replies-dir>
+       gohelper score [-cases <file>] [-diffs <dir>] <state.jsonl> <report.md>`
 
 	exitOK      = 0
 	exitFailure = 1
 	exitUsage   = 2
 )
 
-// errUsage marks an error of the command line.
-var errUsage = errors.New(usage)
+var (
+	// errUsage marks an error of the command line.
+	errUsage = errors.New(usage)
+	// errInput marks a stdin that is not in the wanted form.
+	errInput = errors.New("invalid input")
+)
 
 func main() {
 	// First of all, so that nothing below can read the credential.
@@ -33,11 +42,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "gohelper:", err)
 		os.Exit(exitFailure)
 	}
-	os.Exit(run(context.Background(), os.Args[1:], os.Stderr))
+	os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 // run runs one subcommand and returns the process exit code.
-func run(ctx context.Context, args []string, stderr io.Writer) int {
+func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		_, _ = fmt.Fprintln(stderr, usage)
 		return exitUsage
@@ -46,6 +55,14 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	switch args[0] {
 	case "dump":
 		err = runDump(ctx, args[1:], stderr)
+	case "parse":
+		err = runParse(args[1:], stdin, stdout)
+	case "merge":
+		err = runMerge(args[1:], stdin, stdout)
+	case "replay":
+		err = runReplay(ctx, args[1:], stdout, stderr)
+	case "score":
+		err = runScore(ctx, args[1:], stderr)
 	default:
 		err = errUsage
 	}
@@ -53,8 +70,28 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return exitOK
 	}
 	_, _ = fmt.Fprintf(stderr, "gohelper %s: %v\n", args[0], err)
-	if errors.Is(err, errUsage) {
+	if errors.Is(err, errUsage) || errors.Is(err, errInput) {
 		return exitUsage
 	}
 	return exitFailure
+}
+
+// readInput decodes stdin, which holds one JSON value, into v.
+func readInput(stdin io.Reader, v any) error {
+	data, err := io.ReadAll(stdin)
+	if err != nil {
+		return fmt.Errorf("read stdin: %w", err)
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		return fmt.Errorf("%w: %w", errInput, err)
+	}
+	return nil
+}
+
+// writeOutput writes v to stdout as one line of JSON.
+func writeOutput(stdout io.Writer, v any) error {
+	if err := json.NewEncoder(stdout).Encode(v); err != nil {
+		return fmt.Errorf("write stdout: %w", err)
+	}
+	return nil
 }

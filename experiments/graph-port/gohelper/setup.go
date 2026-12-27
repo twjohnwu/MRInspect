@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
+	"time"
 
+	"mrinspect/internal/ai"
 	"mrinspect/internal/config"
 	"mrinspect/internal/lane"
 	"mrinspect/internal/logger"
@@ -65,6 +68,48 @@ func loadSetup(name string, args []string, positional int, stderr io.Writer) (se
 		return setup{}, fmt.Errorf("lanes: %w", err)
 	}
 	return setup{cfg: cfg, cases: cases, lanes: lanes, log: log, args: flags.Args()}, nil
+}
+
+// enabledLaneIDs returns the ids of the enabled lanes in declared order.
+func (s setup) enabledLaneIDs() []string {
+	var ids []string
+	for _, l := range s.lanes {
+		if l.Enabled {
+			ids = append(ids, l.ID)
+		}
+	}
+	return ids
+}
+
+// review runs one review of c in mode against provider, which is one of the
+// fake providers of this command.
+func (s setup) review(ctx context.Context, provider ai.Provider, c qualityeval.Case, mode string) (qualityeval.ReviewOutcome, error) {
+	return qualityeval.ReviewOnce(ctx, qualityeval.ReviewDeps{
+		Cfg:         &s.cfg,
+		Provider:    provider,
+		ProjectsDir: s.cfg.Projects.Directory,
+		// No interval: nothing is sent, so there is nothing to pace.
+		Pacer: qualityeval.NewPacer(0, time.Now, func(ctx context.Context, _ time.Duration) error {
+			return ctx.Err()
+		}),
+		Logger: s.log,
+	}, c, mode)
+}
+
+// evaluate runs the quality eval in multi mode on cases, runs times each, with
+// review in place of a provider and the results of statePath reused.
+func (s setup) evaluate(ctx context.Context, review qualityeval.ReviewFunc, statePath string, cases []qualityeval.Case, runs int) (qualityeval.RunResult, error) {
+	return qualityeval.Run(ctx, qualityeval.RunDeps{
+		Review:      review,
+		StatePath:   statePath,
+		Provider:    string(s.cfg.AIProvider),
+		Model:       s.cfg.Providers[s.cfg.AIProvider].Model,
+		Settings:    qualityeval.SettingsFromConfig(s.cfg),
+		ProjectsDir: s.cfg.Projects.Directory,
+		Runs:        runs,
+		Now:         time.Now,
+		Logger:      s.log,
+	}, cases, []string{multiMode})
 }
 
 // loadLanes loads the lanes as the multi review does: those of the service's
