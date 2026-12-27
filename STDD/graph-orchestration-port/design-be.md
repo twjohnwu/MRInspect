@@ -289,12 +289,22 @@ sequenceDiagram
 3. 逐一看 `requirements.lock` 的間接依賴。不認得的，在 PyPI 頁面核對三件事：來源 repo 的擁有者、發佈證明（attestation）裡的 repo 與頁面寫的相同、是哪個套件需要它。任何一項對不上就停下來回報，不安裝。
 4. `pip install --require-hashes --only-binary :all: -r requirements.lock`，再 `pip check`。
 
-2026-12-25 從 PyPI 與 GitHub 讀到的，實作時要重看一次：
+2026-12-25 從 PyPI 與 GitHub 讀到的；2026-12-27 產生 lock 檔後，依它的 `# via` 與 PyPI 更新：
 
 | 套件 | 誰需要 | 讀到的事 |
 |---|---|---|
-| `meteorjson` | `langgraph-checkpoint-sqlite` 3.2.0 | 來源是 `trailofbits/meteorjson`，發佈證明的 repo 相同。repo 建立於 2026-09-30，PyPI 上只有 3.13.0 一個版本，很新。套件裡只有 `langgraph/store/sqlite/` 引用它，這個設計用的 `langgraph/checkpoint/sqlite/aio.py` 沒有 |
-| `httpx2`、`httpcore2` | `openai`、`anthropic`、`google-genai` | `httpx2` 頁面的來源是 `pydantic/httpx2`。沒有查發佈證明；`httpcore2` 是 `httpx2` 的依賴，沒有單獨查 |
+| `meteorjson` | `langgraph-checkpoint-sqlite` 3.2.0、`langgraph-sdk`、`langsmith` | 3.13.0。來源是 `trailofbits/meteorjson`，發佈證明的 repo 相同。repo 建立於 2026-09-30，PyPI 上只有 3.13.0 一個版本，很新。引用它的有 `langgraph/store/sqlite/`、`langsmith/_internal/_orjson.py` 與 `langgraph-sdk`（8 個檔案）。這個設計用的 `langgraph/checkpoint/sqlite/aio.py` 沒有引用，但它的程式仍可能在這個設計走到的路徑上載入 |
+| `httpx2`、`httpcore2` | `httpx2`：`openai`、`anthropic`、`google-genai`、`langsmith`；`httpcore2`：`httpx2` | 兩者都是 2.18.2，來源都是 `pydantic/httpx2`，發佈證明的 repo 相同 |
+| `langchain-protocol` | `langchain-core`（宣告 `langchain-protocol>=0.0.22`）、`langgraph-sdk` | 0.0.22。PyPI 擁有者帳號是 `langchain`，與 `langchain-core`、`langgraph` 相同。頁面寫的 repo 是 `langchain-ai/agent-protocol`，其中 `streaming/py/pyproject.toml` 宣告的名稱與版本相符。沒有發佈證明，無法比對 repo。wheel 裡只有 `__init__.py`、`protocol.py`、`py.typed` |
+| `sqlite-vec` | `langgraph-checkpoint-sqlite` | 0.1.9。PyPI 頁面沒有寫來源 repo（佔位網址），找到的上游是 `asg017/sqlite-vec`。沒有發佈證明 |
+
+2026-12-27：使用者依上表的其他證據，接受安裝沒有發佈證明的 `langchain-protocol` 0.0.22 與 `sqlite-vec` 0.1.9。lock 檔有 58 個固定版本（直接 7、間接 51），在 Python 3.15 上都有 binary wheel，wheel 裡都沒有 `.pth` 檔；第 4 步的兩個指令都是 exit code 0。
+
+58 個之中有 25 個在 PyPI 上沒有發佈證明：上面接受的 2 個，以及下列 23 個常見套件。第 3 步只要求核對不認得的依賴，這 23 個沒有逐一核對，也沒有個別的接受紀錄；使用者決定安裝前，已被告知許多常見套件同樣沒有發佈證明。
+
+`annotated-types`、`anthropic`、`cffi`、`distro`、`h11`、`httpcore`、`httpx`、`langchain-core`、`langgraph`、`langgraph-checkpoint`、`langgraph-checkpoint-sqlite`、`langgraph-prebuilt`、`langgraph-sdk`、`opentelemetry-api`、`pyasn1`、`pyasn1-modules`、`pycparser`、`pydantic-core`、`pygments`、`pyyaml`、`requests-toolbelt`、`sniffio`、`zstandard`。
+
+沒有確認到的事：發佈證明的簽章沒有驗證，只讀了 PyPI 回報的 publisher 欄位；每個套件只查了一個 wheel。
 
 lock 檔依產生它的 Python 版本與作業系統解析。換平台後安裝失敗時，重新產生並重做第 3 步。
 

@@ -34,7 +34,7 @@ flowchart LR
 
 ## 任務
 
-- [ ] `T1` [INFRA] 實作機的環境
+- [x] `T1` [INFRA] 實作機的環境
   - 理由：只準備工具與依賴，沒有產品行為可測。
   - 內容：
     1. 確認 Go 工具鏈能建置這個 repo，Python 是 3.11 以上。
@@ -60,7 +60,7 @@ flowchart LR
   - Spec re-check：REQ-01 的失敗情況逐項對照，每一項都 exit code 非 0，而且沒有留下目錄。
   - 驗證：`go test ./experiments/graph-port/gohelper/ -run 'TestDump_PromptsMatchEvalRequests' -count=1`
 
-- [ ] `S-02` [NEW] `parse`、`merge`、`replay`、`score`，以及 P5
+- [wip] `S-02` [NEW] `parse`、`merge`、`replay`、`score`，以及 P5
   - 新增 `parse.go`、`merge.go`、`replay.go`、`score.go`；在 `internal/qualityeval/review.go` 新增 P5 的 `StateFindings`。
   - RED：寫 `experiments/graph-port/gohelper/commands_test.go::TestCommands_InputAndOutput`。
   - Verify RED：跑下面的指令，因為沒有這四個子指令而失敗。
