@@ -50,7 +50,7 @@ flowchart LR
   - 改：`cmd/mrinspect/evalquality.go:qualitySettings`、`cmd/mrinspect/evalquality.go:qualityHeader`、`internal/qualityeval/run.go:Run`、`internal/mcpserver/items.go:toItems`、`internal/ai/openai.go:NewOpenAIProvider`。目的地、新名稱與要跟著改的呼叫端見 design-be.md「正式程式的修改」。
   - 驗證：`go test ./cmd/mrinspect/ ./internal/qualityeval/ ./internal/mcpserver/ ./internal/ai/ -count=1`
 
-- [ ] `S-01` [NEW] `dump` 寫出 lane prompt 與 manifest
+- [x] `S-01` [NEW] `dump` 寫出 lane prompt 與 manifest
   - 新增 `experiments/graph-port/gohelper/` 的 `main.go`、`setup.go`、`fakeprovider.go`、`dump.go`、`manifest.go`、`main_test.go`。
   - RED：寫 `experiments/graph-port/gohelper/dump_test.go::TestDump_PromptsMatchEvalRequests`。`main_test.go` 的 `TestMain` 建置一次執行檔，並提供計數用的本機 proxy。
   - Verify RED：跑下面的指令，因為沒有 `dump` 而失敗。
