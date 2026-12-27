@@ -179,7 +179,7 @@ func hasReviewMarker(body string) bool {
 func findingsOutput(source string, partial bool, all []reviewer.BlockFinding, in listFindingsInput) listFindingsOutput {
 	total := len(all)
 	items := make([]reviewer.BlockFinding, 0, total)
-	for _, f := range toItems(all) {
+	for _, f := range ToItems(all) {
 		if (in.Severity == "" || f.Severity == in.Severity) && (in.File == "" || f.File == in.File) {
 			items = append(items, f)
 		}

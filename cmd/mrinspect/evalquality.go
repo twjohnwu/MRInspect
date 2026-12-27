@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -27,9 +26,6 @@ const (
 	qualityDiffDir = "eval/quality-cases"
 	// qualityStatePath holds the complete reviews between invocations.
 	qualityStatePath = ".mrinspect-eval/quality.jsonl"
-	// promptBudgetFactorEnv is read by prompt.PromptBudgetForModel straight
-	// from the environment; the config does not carry it.
-	promptBudgetFactorEnv = "MRI_PROMPT_BUDGET_FACTOR"
 	// maxCauseBytes and truncatedSuffix bound the logged text of a failed
 	// request.
 	maxCauseBytes   = 200
@@ -94,7 +90,7 @@ func qualityEval(ctx context.Context, args, toolNames []string, deps qualityEval
 	}
 
 	providerName, model := string(cfg.AIProvider), cfg.Providers[cfg.AIProvider].Model
-	settings := qualitySettings(cfg)
+	settings := qualityeval.SettingsFromConfig(cfg)
 	result, runErr := qualityeval.Run(ctx, qualityeval.RunDeps{
 		Review:      qualityReview(cfg, qualityeval.NewPacer(opts.Interval, deps.now, deps.sleep), deps.newProvider, log),
 		StatePath:   deps.statePath,
@@ -122,7 +118,7 @@ func qualityEval(ctx context.Context, args, toolNames []string, deps qualityEval
 		Modes:  opts.Modes,
 		Runs:   qualityeval.RunsPerCase,
 		Result: result,
-		Header: qualityHeader(providerName, model, settings),
+		Header: qualityeval.ReportHeader(providerName, model, settings),
 		Now:    deps.now(),
 	})
 	if err := os.MkdirAll(filepath.Dir(opts.ReportPath), 0o755); err != nil {
@@ -218,34 +214,6 @@ func boundedCause(text string, secrets []string) string {
 		return text
 	}
 	return text[:end] + truncatedSuffix
-}
-
-// qualitySettings returns the review settings that decide whether a stored
-// result is still valid, each from where the review itself reads it.
-func qualitySettings(cfg config.Config) qualityeval.InputSettings {
-	return qualityeval.InputSettings{
-		ServiceName:        cfg.Service.Name,
-		ServiceType:        cfg.Service.Type,
-		MaxOutputTokens:    strconv.Itoa(cfg.Providers[cfg.AIProvider].MaxTokens),
-		DiffPromptShare:    cfg.DiffPromptShare,
-		PromptBudgetFactor: os.Getenv(promptBudgetFactorEnv),
-		ModelLimits:        cfg.ModelLimits,
-	}
-}
-
-// qualityHeader lists the provider, the model and the settings for the report,
-// which is in Traditional Chinese.
-func qualityHeader(provider, model string, s qualityeval.InputSettings) []qualityeval.HeaderLine {
-	return []qualityeval.HeaderLine{
-		{Name: "provider", Value: provider},
-		{Name: "模型", Value: model},
-		{Name: "服務名稱", Value: s.ServiceName},
-		{Name: "服務類型", Value: s.ServiceType},
-		{Name: "輸出 token 上限", Value: s.MaxOutputTokens},
-		{Name: "diff 佔 prompt 的比例", Value: s.DiffPromptShare},
-		{Name: "prompt 預算係數", Value: s.PromptBudgetFactor},
-		{Name: "模型上限表", Value: s.ModelLimits},
-	}
 }
 
 // checkStateOutsideProjects refuses a state file inside the projects

@@ -36,20 +36,20 @@ func TestStripLineControl(t *testing.T) {
 
 // TestToItems_CleansEveryStringField is the field-coverage guard: it fills
 // every string field of reviewer.BlockFinding (and []string element) with a
-// dirty value and fails when toItems leaves one of them dirty. A string field
+// dirty value and fails when ToItems leaves one of them dirty. A string field
 // added to BlockFinding is covered without touching this test.
 func TestToItems_CleansEveryStringField(t *testing.T) {
 	const dirty = "x\x00\u202e\u200b\u2028\n\ty"
 	var f reviewer.BlockFinding
 	fillStrings(t, reflect.ValueOf(&f).Elem(), dirty)
 
-	out := toItems([]reviewer.BlockFinding{f})
+	out := ToItems([]reviewer.BlockFinding{f})
 	if len(out) != 1 {
-		t.Fatalf("toItems returned %d items, want 1", len(out))
+		t.Fatalf("ToItems returned %d items, want 1", len(out))
 	}
 	visitStrings(reflect.ValueOf(out[0]), "BlockFinding", func(path, s string) {
 		if s != "xy" {
-			t.Errorf("%s = %q after toItems, want %q: the field is not cleaned", path, s, "xy")
+			t.Errorf("%s = %q after ToItems, want %q: the field is not cleaned", path, s, "xy")
 		}
 	})
 	seen := 0

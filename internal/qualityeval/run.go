@@ -105,13 +105,9 @@ func Run(ctx context.Context, deps RunDeps, cases []Case, modes []string) (RunRe
 	if err != nil {
 		return RunResult{}, fmt.Errorf("qualityeval: %w", err)
 	}
-	projects, err := projectsHash(deps.ProjectsDir)
+	inputs, err := CaseInputs(cases, deps.Settings, deps.ProjectsDir)
 	if err != nil {
 		return RunResult{}, fmt.Errorf("qualityeval: %w", err)
-	}
-	inputs := make([]string, len(cases))
-	for i, c := range cases {
-		inputs[i] = inputHash(c, deps.Settings, projects)
 	}
 
 	logReuse(deps, state, cases, inputs, modes)

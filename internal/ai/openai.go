@@ -15,6 +15,9 @@ import (
 
 const openaiAPIURL = "https://api.openai.com/v1/responses"
 
+// OpenAIHTTPTimeout is the default timeout for the OpenAI HTTP client.
+const OpenAIHTTPTimeout = 60 * time.Second
+
 type OpenAIProvider struct {
 	httpClient  *http.Client
 	baseURL     string
@@ -46,7 +49,7 @@ func WithOpenAIHTTPClient(client *http.Client) OpenAIOption {
 
 func NewOpenAIProvider(apiKey string, cfg config.ProviderConfig, log *logger.Logger, opts ...OpenAIOption) *OpenAIProvider {
 	provider := &OpenAIProvider{
-		httpClient: &http.Client{Timeout: 60 * time.Second},
+		httpClient: &http.Client{Timeout: OpenAIHTTPTimeout},
 		baseURL:    openaiAPIURL,
 		apiKey:     apiKey,
 		cfg:        cfg,

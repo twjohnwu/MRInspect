@@ -39,7 +39,7 @@ var qualityEnv = []string{
 	"MRI_SERVICE_NAME", "MRI_SERVICE_TYPE", "PROJECTS_DIR", "AI_PROVIDER", "AI_PROVIDER_KEY",
 	"ANTHROPIC_MAX_TOKENS", "GEMINI_MAX_TOKENS", "OPENAI_MAX_TOKENS",
 	"ANTHROPIC_MODEL", "GEMINI_MODEL", "OPENAI_MODEL",
-	"MRI_DIFF_PROMPT_SHARE", promptBudgetFactorEnv, "MRI_MODEL_LIMITS", "MAX_FILES_CHANGED",
+	"MRI_DIFF_PROMPT_SHARE", qualityeval.PromptBudgetFactorEnv, "MRI_MODEL_LIMITS", "MAX_FILES_CHANGED",
 	"MRI_LANE_CONCURRENCY", "MRI_REVIEW_MODE", "IS_SELF_REFLECTION",
 	"MRI_REVIEW_ENRICHMENT", "MRI_INCREMENTAL_REVIEW", "MRI_REVIEW_DUMP_ENABLED",
 	"MRI_ENRICHMENT_MAX_CALLS", "MRI_ENRICHMENT_RESULT_BYTES", "MRI_ENRICHMENT_TOOL_TIMEOUT_MS",
@@ -401,7 +401,7 @@ func TestQualityEval_SettingsDecideReuse(t *testing.T) {
 		{"MRI_SERVICE_TYPE", "frontend", "服務類型：frontend"},
 		{"GEMINI_MAX_TOKENS", "1234", "輸出 token 上限：1234"},
 		{"MRI_DIFF_PROMPT_SHARE", "0.7", "diff 佔 prompt 的比例：0.7"},
-		{promptBudgetFactorEnv, "0.6", "prompt 預算係數：0.6"},
+		{qualityeval.PromptBudgetFactorEnv, "0.6", "prompt 預算係數：0.6"},
 		{"MRI_MODEL_LIMITS", limits, "模型上限表：" + limits},
 		{"GEMINI_MODEL", otherModel, "模型：" + otherModel},
 	} {

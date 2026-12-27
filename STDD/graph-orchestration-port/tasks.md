@@ -45,7 +45,7 @@ flowchart LR
   - 驗證（`experiments/graph-port/`，已啟用虛擬環境）：`python -c "import sys; assert sys.version_info >= (3, 11)" && pip install --require-hashes --only-binary :all: -r requirements.lock && pip check && pytest --version`
   - 驗證（repo 根目錄，每個路徑都要印出來）：`git check-ignore experiments/graph-port/runs/x experiments/graph-port/.venv/x experiments/graph-port/bin/x`
 
-- [ ] `T2` [INFRA] [MODIFY] 正式程式的搬移與匯出：P1、P2、P3、P4、P6
+- [x] `T2` [INFRA] [MODIFY] 正式程式的搬移與匯出：P1、P2、P3、P4、P6
   - 理由：純搬移與匯出，行為不變，由既有的測試把關，沒有新的情境。P5 是新函式，留到「四個子指令」的任務先寫測試再做。
   - 改：`cmd/mrinspect/evalquality.go:qualitySettings`、`cmd/mrinspect/evalquality.go:qualityHeader`、`internal/qualityeval/run.go:Run`、`internal/mcpserver/items.go:toItems`、`internal/ai/openai.go:NewOpenAIProvider`。目的地、新名稱與要跟著改的呼叫端見 design-be.md「正式程式的修改」。
   - 驗證：`go test ./cmd/mrinspect/ ./internal/qualityeval/ ./internal/mcpserver/ ./internal/ai/ -count=1`

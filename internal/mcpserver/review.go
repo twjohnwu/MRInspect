@@ -198,7 +198,7 @@ func findingsSummary(res reviewer.FindingsResult) reviewFindings {
 	if !res.Available {
 		return reviewFindings{}
 	}
-	items := toItems(reviewer.BlockFindings(res))
+	items := ToItems(reviewer.BlockFindings(res))
 	partial, count := res.Partial, len(items)
 	return reviewFindings{Available: true, Partial: &partial, Count: &count, Items: items}
 }

@@ -36,10 +36,10 @@ func isHiddenRune(r rune) bool {
 	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029'
 }
 
-// toItems returns a copy of in with stripLineControl applied to every string
+// ToItems returns a copy of in with stripLineControl applied to every string
 // field and every ReportedBy element: item strings are single-line values; only
 // review_text keeps \n and \t. A non-nil input never yields nil.
-func toItems(in []reviewer.BlockFinding) []reviewer.BlockFinding {
+func ToItems(in []reviewer.BlockFinding) []reviewer.BlockFinding {
 	if in == nil {
 		return nil
 	}
