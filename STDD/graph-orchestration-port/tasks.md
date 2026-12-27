@@ -70,7 +70,7 @@ flowchart LR
   - Spec re-check：REQ-02 的 exit code 與「stdout 只有一行 JSON」逐項對照。
   - 驗證：`go test ./experiments/graph-port/gohelper/ -run 'TestCommands_InputAndOutput' -count=1`
 
-- [ ] `S-03` [NEW] 試驗 LangGraph 的行為
+- [x] `S-03` [NEW] 試驗 LangGraph 的行為
   - 新增 `experiments/graph-port/tests/conftest.py`，先只有清環境變數與暫存目錄。
   - RED：寫 `experiments/graph-port/tests/test_probe.py`。spec 表格的 7 列各一個測試，失敗訊息指出是哪一列；第 7 列同時核對原始回應的 camelCase 用量欄位（看型別定義的欄位別名與測試內的範例 JSON，不需要假伺服器）。design-be.md「未執行、需在實作機確認」標「試驗」的 8 列也各一個：其中 3 列（`configurable`、`should_return_http_response`、`google-genai` 時限與路徑）放在 `tests/test_providers.py`，由「三個 provider 的轉接函式」的任務做，所以 `tests/test_probe.py` 不呼叫 provider SDK；其餘 5 列在這裡。第 1 列與「同一個 `asyncio.Lock`」那一列都要用真的子行程強制結束，不設 `max_concurrency`；原因見 design-be.md「節點與邊」。
   - Verify RED：這裡測的是套件，沒有產品程式可以先缺。改成證明每個測試會失敗：把預期值暫時寫反，跑一次，確認每一個都紅，再改回來。
