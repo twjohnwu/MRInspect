@@ -1,9 +1,9 @@
-"""結果行（REQ-08）與延伸圖的行（REQ-07），一行代表一次完成的審查。"""
+"""結果行（REQ-08）、延伸圖的行（REQ-07），與三個 JSON 行檔案共用的附加與讀取。"""
 
 import json
 import os
 import sys
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable, Iterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -15,7 +15,7 @@ Key = tuple[str, str, str, str, int]
 
 
 class ResultError(Exception):
-    """結果檔存在但讀不到。"""
+    """結果檔或用量檔存在但讀不到。"""
 
 
 def result_file(runs_dir: Path, attempts: int) -> Path:
@@ -117,15 +117,27 @@ def load_extended(file: Path) -> dict[str, dict[str, Any]]:
 def _load(
     file: Path, key_of: Callable[[Any], Hashable | None]
 ) -> dict[Any, dict[str, Any]]:
-    """檔案不存在是空的；讀不懂的行略過並警告行號；同一個鍵取最後一行。"""
+    """同一個鍵取最後一行。"""
+
+    def keyed(line: Any) -> tuple[Hashable, dict[str, Any]] | None:
+        slot = key_of(line)
+        return None if slot is None else (slot, line)
+
+    return dict(read(file, keyed))
+
+
+def read[T](file: Path, accept: Callable[[Any], T | None]) -> Iterator[T]:
+    """逐行交出 accept 的結果。
+
+    檔案不存在是空的；不是 JSON 或 accept 回傳 None 的行略過並警告行號。
+    """
     try:
         data = file.read_bytes()
     except FileNotFoundError:
-        return {}
+        return
     except OSError as exc:
         # 當成沒有結果行往下跑，會把存過的審查再送一次。
         raise ResultError(f"cannot read {file}: {exc.strerror}") from None
-    stored = {}
     for number, raw in enumerate(data.split(b"\n"), start=1):
         if not raw.strip():
             continue
@@ -133,17 +145,22 @@ def _load(
             line = json.loads(raw)
         except (ValueError, RecursionError):
             line = None
-        slot = key_of(line)
-        if slot is None:
+        accepted = accept(line)
+        if accepted is None:
             # 只印行號，內容可能有模型寫的文字。
             print(f"graph_port: {file}: line {number} skipped", file=sys.stderr)
             continue
-        stored[slot] = line
-    return stored
+        yield accepted
 
 
 def append(file: Path, line: dict[str, Any]) -> None:
-    with file.open("a", encoding="ascii") as stream:
-        stream.write(json.dumps(line) + "\n")
+    """附加一行並 fsync；最後一個位元組不是換行時先補一個（internal/evalfile/jsonl.go）。"""
+    data = json.dumps(line).encode("ascii") + b"\n"
+    with file.open("a+b") as stream:
+        if stream.seek(0, os.SEEK_END):
+            stream.seek(-1, os.SEEK_END)
+            if stream.read(1) != b"\n":
+                data = b"\n" + data
+        stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())

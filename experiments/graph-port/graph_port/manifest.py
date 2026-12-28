@@ -20,6 +20,7 @@ class PromptError(Exception):
 @dataclass(frozen=True)
 class Manifest:
     directory: Path
+    digest: str  # manifest.json 的 sha256
     provider: str
     model: str
     lane_order: list[str]
@@ -48,11 +49,13 @@ class Manifest:
 def load(directory: Path) -> Manifest:
     file = directory / "manifest.json"
     try:
-        data = json.loads(file.read_bytes())
+        content = file.read_bytes()
+        data = json.loads(content)
         if data["format"] != FORMAT:
             raise ManifestError(f"{file}: format is not {FORMAT}")
         return Manifest(
             directory=directory,
+            digest=hashlib.sha256(content).hexdigest(),
             provider=data["provider"],
             model=data["model"],
             lane_order=data["lane_order"],

@@ -145,7 +145,7 @@ flowchart LR
   - Spec re-check：REQ-07 的拒絕情況逐項對照；被拒絕後 checkpoint 不變，可以再試。
   - 驗證：`pytest tests/test_extended_graph.py::test_human_confirms_high_findings`
 
-- [ ] `S-11` [NEW] 結果行與用量
+- [x] `S-11` [NEW] 結果行與用量
   - 新增 `graph_port/usage.py`；`graph.py` 的兩個節點各寫用量行；`run` 結束時印出總計。
   - RED：寫 `experiments/graph-port/tests/test_results.py::test_result_line_and_usage`。
   - Verify RED：因為沒有 `usage.jsonl` 而失敗。

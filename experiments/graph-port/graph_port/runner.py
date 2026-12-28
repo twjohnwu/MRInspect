@@ -195,12 +195,13 @@ async def run(
     manifest: Manifest,
     options: Options,
     requests_sent: Callable[[], int],
+    totals: Callable[[], dict[str, Any]],
 ) -> int:
     """回傳 exit code。完成的一次在結果檔附加一行，停在中斷點的還不附加。
 
     有未完成或存不下來的是 1；否則有停在中斷點的是 3；否則 0。
 
-    requests_sent 回傳這個行程已送出的請求數。
+    requests_sent 回傳這個行程已送出的請求數。totals 是最後一行要印的用量總計。
     """
     flow = options.flow
     stored = flow.load(flow.result_file)
@@ -275,6 +276,7 @@ async def run(
             printed["waiting"] = outcome.waiting
             any_waiting = True
         print_line(printed)
+    print_line(totals())
     if not succeeded:
         return 1
     return 3 if any_waiting else 0

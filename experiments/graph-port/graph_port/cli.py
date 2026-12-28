@@ -7,7 +7,7 @@ import sys
 from functools import partial
 from pathlib import Path
 
-from graph_port import checkpoints, extended, providers, results, runner
+from graph_port import checkpoints, extended, providers, results, runner, usage
 from graph_port.clock import ClockError, FileClock, MonotonicClock, Pacer
 from graph_port.graph import Deps, build_graph
 from graph_port.helper import HelperError
@@ -108,6 +108,7 @@ async def _run(args: argparse.Namespace, api_key: str) -> int:
         graph_version=args.test_graph_version,
         flow=flow,
     )
+    recorder = usage.Recorder(usage.usage_file(args.runs_dir), manifest.digest, flow.graph)
     deps = Deps(
         manifest,
         generate=partial(
@@ -115,11 +116,17 @@ async def _run(args: argparse.Namespace, api_key: str) -> int:
         ),
         helper=args.helper.resolve(),
         pacer=Pacer(args.interval, clock),
+        clock=clock,
+        usage=recorder,
         attempts=args.attempts,
     )
     async with checkpoints.open_saver(args.runs_dir / CHECKPOINT_FILE) as saver:
         return await runner.run(
-            build(saver, deps), manifest, options, requests_sent=lambda: deps.requests
+            build(saver, deps),
+            manifest,
+            options,
+            requests_sent=lambda: deps.requests,
+            totals=partial(usage.totals, recorder.file, manifest.digest),
         )
 
 
@@ -151,6 +158,7 @@ def main(argv: list[str], api_key: str) -> int:
         HelperError,
         ClockError,
         results.ResultError,
+        usage.UsageWriteError,
         checkpoints.CheckpointError,
         extended.ResumeError,
     ) as exc:
