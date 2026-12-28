@@ -344,6 +344,8 @@ lock 檔依產生它的 Python 版本與作業系統解析。換平台後安裝�
 
 ## 比較筆記
 
+`resume` 印出的 `confirmed`、`unconfirmed` 取自它附加到 `extended.jsonl` 的那一行（由圖回傳的狀態組成），不是取自 `--confirm` 的值，所以印出的內容一定等於它自己附加的那一行。已知限制（實測 2026-12-28）：同一個 `thread_id` 同時執行兩個 `resume` 不在 spec 的範圍，沒有上鎖，可能附加兩行（讀回時同一個 `thread_id` 以最後一行為準），其中一個行程印出的 id 可能不是它要求的。
+
 `experiments/graph-port/NOTES.md`（`REQ-09`）只有五個空的標題：狀態、流程控制、失敗處理、續跑、人工中斷。內容由使用者在手動 scenario 之後寫，實作的人不要代寫。
 
 ## 設計原則檢查

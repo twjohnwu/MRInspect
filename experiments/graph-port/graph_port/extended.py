@@ -120,14 +120,16 @@ async def resume(
         checkpoints.config(thread),
         durability="async",
     )
+    line = results.extended_line(thread, review)
     try:
-        results.append(result_file, results.extended_line(thread, review))
+        results.append(result_file, line)
     except OSError as exc:
         raise ResumeError(f"cannot write {result_file}: {exc.strerror}") from None
     return {
         "thread_id": thread,
         "case": review["case"],
         "run": review["run"],
-        "confirmed": confirmed,
-        "unconfirmed": [position for position in high if position not in confirmed],
+        # 取自存下的那一行，不是 --confirm：同時的另一個 resume 可能讓圖拿到別的值。
+        "confirmed": [f["id"] for f in line["findings"] if f["status"] == "confirmed"],
+        "unconfirmed": [f["id"] for f in line["findings"] if f["status"] == "unconfirmed"],
     }
