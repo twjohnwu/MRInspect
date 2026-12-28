@@ -1,9 +1,9 @@
-"""結果行（REQ-08）：與 Go 狀態檔同格式，一行代表一次完成的審查。"""
+"""結果行（REQ-08）與延伸圖的行（REQ-07），一行代表一次完成的審查。"""
 
 import json
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Hashable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -42,11 +42,41 @@ def result_line(review: Mapping[str, Any], findings: list[dict]) -> dict[str, An
     }
 
 
-def _valid(line: Any) -> bool:
-    """每個欄位都在而且型別正確，條件同 state.go 的 record.valid。"""
+def extended_file(runs_dir: Path) -> Path:
+    return runs_dir / "extended.jsonl"
+
+
+def high_ids(merged: list[dict]) -> list[int]:
+    """high finding 的 id，也就是它在合併結果裡的位置。"""
+    return [position for position, item in enumerate(merged) if item["severity"] == "high"]
+
+
+def extended_line(thread: str, review: Mapping[str, Any]) -> dict[str, Any]:
+    """延伸圖的行：合併結果全部保留，每筆只多 id 與 status。"""
+    confirmed = review.get("confirmed", [])
+    high = set(high_ids(review["merged"]))
+    findings = []
+    for position, item in enumerate(review["merged"]):
+        status = None
+        if position in high:
+            status = "confirmed" if position in confirmed else "unconfirmed"
+        findings.append({**item, "id": position, "status": status})
+    return {
+        "thread_id": thread,
+        "provider": review["provider"],
+        "model": review["model"],
+        "input": review["input"],
+        "case": review["case"],
+        "run": review["run"],
+        "findings": findings,
+        "time": datetime.now(UTC).isoformat(),
+    }
+
+
+def _complete(line: Any, texts: tuple[str, ...]) -> bool:
+    """texts 與 findings、run、time 都在而且型別正確。"""
     if not isinstance(line, dict):
         return False
-    texts = ("provider", "model", "mode", "input", "case", "time")
     if not all(isinstance(line.get(name), str) and line[name] for name in texts):
         return False
     findings = line.get("findings")
@@ -55,16 +85,39 @@ def _valid(line: Any) -> bool:
     # bool 是 int 的子類別，不能用 isinstance。
     if type(line.get("run")) is not int or line["run"] < 1:
         return False
-    if not isinstance(line.get("structured"), bool):
-        return False
     try:
         return datetime.fromisoformat(line["time"]).year > 1
     except ValueError:
         return False
 
 
+def _result_key(line: Any) -> Key | None:
+    """欄位的條件同 state.go 的 record.valid；不合的行是 None。"""
+    texts = ("provider", "model", "mode", "input", "case", "time")
+    if not _complete(line, texts) or not isinstance(line.get("structured"), bool):
+        return None
+    return key(line["provider"], line["model"], line["input"], line["run"], line["mode"])
+
+
+def _thread_key(line: Any) -> str | None:
+    texts = ("thread_id", "provider", "model", "input", "case", "time")
+    return line["thread_id"] if _complete(line, texts) else None
+
+
 def load(file: Path) -> dict[Key, dict[str, Any]]:
-    """讀出結果行。檔案不存在是空的；讀不懂的行略過並警告行號；同一個鍵取最後一行。"""
+    """讀出結果行。"""
+    return _load(file, _result_key)
+
+
+def load_extended(file: Path) -> dict[str, dict[str, Any]]:
+    """讀出延伸圖的行，鍵是 thread_id。"""
+    return _load(file, _thread_key)
+
+
+def _load(
+    file: Path, key_of: Callable[[Any], Hashable | None]
+) -> dict[Any, dict[str, Any]]:
+    """檔案不存在是空的；讀不懂的行略過並警告行號；同一個鍵取最後一行。"""
     try:
         data = file.read_bytes()
     except FileNotFoundError:
@@ -80,11 +133,11 @@ def load(file: Path) -> dict[Key, dict[str, Any]]:
             line = json.loads(raw)
         except (ValueError, RecursionError):
             line = None
-        if not _valid(line):
+        slot = key_of(line)
+        if slot is None:
             # 只印行號，內容可能有模型寫的文字。
             print(f"graph_port: {file}: line {number} skipped", file=sys.stderr)
             continue
-        slot = key(line["provider"], line["model"], line["input"], line["run"], line["mode"])
         stored[slot] = line
     return stored
 

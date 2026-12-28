@@ -135,7 +135,7 @@ flowchart LR
   - 驗證 1：`pytest tests/test_checkpoint.py::test_killed_run_sends_missing_lanes_only`
   - 驗證 2：`pytest tests/test_checkpoint.py::test_finished_review_is_written_or_started_over`
 
-- [ ] `S-10` [NEW] 延伸圖：由人確認 `high` finding
+- [x] `S-10` [NEW] 延伸圖：由人確認 `high` finding
   - 新增 `graph_port/extended.py`；`cli.py` 加上 `resume`；`results.py` 加上 `extended.jsonl`。
   - RED：寫 `experiments/graph-port/tests/test_extended_graph.py::test_human_confirms_high_findings`。四次 `resume` 的子行程都沒有 `AI_PROVIDER_KEY`，proxy 指向計數伺服器，連線數必須是 0。
   - Verify RED：因為沒有 `--graph extended` 而失敗。

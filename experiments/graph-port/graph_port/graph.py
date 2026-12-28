@@ -53,8 +53,11 @@ class Deps:
     requests: int = 0  # 這個行程已送出的請求數
 
 
-def build_graph(saver: BaseCheckpointSaver, deps: Deps) -> CompiledStateGraph:
-    manifest = deps.manifest
+def review_graph(state_schema: type[ReviewState], deps: Deps | None) -> StateGraph:
+    """兩張圖共用的部分：分派、lane 節點與合併節點。合併之後的邊由呼叫端接。
+
+    deps 是 None 時 lane 與合併節點不能執行，只給停在它們之後的續跑用（resume）。
+    """
 
     async def attempt(lane: str, prompt: str, model: str) -> LaneResult:
         await deps.pacer.wait()  # 緊接著就是請求
@@ -71,8 +74,8 @@ def build_graph(saver: BaseCheckpointSaver, deps: Deps) -> CompiledStateGraph:
 
     async def review_lane(case_id: str, lane: str) -> LaneResult:
         """失敗就重送原本的 prompt，回傳最後一次嘗試的結果。"""
-        entry = manifest.prompt_entry(case_id, lane)
-        prompt = manifest.read_prompt(entry)
+        entry = deps.manifest.prompt_entry(case_id, lane)
+        prompt = deps.manifest.read_prompt(entry)
         for _ in range(deps.attempts):
             result = await attempt(lane, prompt, entry["model"])
             if result["ok"]:
@@ -96,19 +99,25 @@ def build_graph(saver: BaseCheckpointSaver, deps: Deps) -> CompiledStateGraph:
             for lane, result in state["lane_results"].items()
             if result["ok"]
         ]
-        output = await helper.merge(deps.helper, manifest.lane_order, results)
+        output = await helper.merge(deps.helper, deps.manifest.lane_order, results)
         return {"merged": output["merged"], "findings": output["findings"]}
 
     def dispatch(state: ReviewState) -> list[Send]:
         return [
             Send("lane", {"case": state["case"], "run": state["run"], "lane": lane})
-            for lane in manifest.enabled_lanes
+            for lane in deps.manifest.enabled_lanes
         ]
 
-    graph = StateGraph(ReviewState)
+    graph = StateGraph(state_schema)
     graph.add_node("lane", lane_node)
     graph.add_node("merge", merge_node)
     graph.add_conditional_edges(START, dispatch, ["lane"])
     graph.add_edge("lane", "merge")
+    return graph
+
+
+def build_graph(saver: BaseCheckpointSaver, deps: Deps) -> CompiledStateGraph:
+    """移植圖：合併之後就結束。"""
+    graph = review_graph(ReviewState, deps)
     graph.add_edge("merge", END)
     return graph.compile(checkpointer=saver)

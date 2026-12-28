@@ -3,7 +3,7 @@
 import hashlib
 import json
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -40,7 +40,11 @@ class Saved:
     values: dict[str, Any]  # checkpoint 裡的 graph state
 
 
-def _classify(snapshot: StateSnapshot) -> State:
+# 圖的合併之後還有節點時，用來認出「那個節點還沒跑」的 state。
+Unfinished = Callable[[dict[str, Any]], bool]
+
+
+def _classify(snapshot: StateSnapshot, unfinished: Unfinished | None) -> State:
     if snapshot.created_at is None:
         return State.NONE
     if snapshot.interrupts:
@@ -48,6 +52,8 @@ def _classify(snapshot: StateSnapshot) -> State:
     # next 是空的不代表跑完：各 lane 的寫入都落地、下一個 checkpoint 還沒寫時，
     # next 也是空的。要看 merge 寫的 findings 在不在。
     if snapshot.next or "findings" not in snapshot.values:
+        return State.PARTIAL
+    if unfinished is not None and unfinished(snapshot.values):
         return State.PARTIAL
     lanes = snapshot.values["lane_results"].values()
     return State.FINISHED_OK if all(lane["ok"] for lane in lanes) else State.FINISHED_FAILED
@@ -58,9 +64,11 @@ def config(thread: str) -> dict[str, Any]:
     return {"configurable": {"thread_id": thread}}
 
 
-async def read(graph: CompiledStateGraph, thread: str) -> Saved:
+async def read(
+    graph: CompiledStateGraph, thread: str, unfinished: Unfinished | None = None
+) -> Saved:
     snapshot = await graph.aget_state(config(thread))
-    return Saved(_classify(snapshot), snapshot.values)
+    return Saved(_classify(snapshot, unfinished), snapshot.values)
 
 
 async def delete(graph: CompiledStateGraph, thread: str) -> None:

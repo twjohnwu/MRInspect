@@ -4,6 +4,7 @@
 
 import json
 import os
+import socket
 import subprocess
 import threading
 from collections import deque
@@ -208,6 +209,67 @@ def fake_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeProviderServer]
         yield server
     finally:
         server.close()
+
+
+class CountingProxy:
+    """綁 127.0.0.1 隨機埠，只數連線、不回應。當成 proxy，任何對外的請求都會先連到它。"""
+
+    def __init__(self) -> None:
+        self._listener = socket.create_server(("127.0.0.1", 0))
+        self._accepted = 0
+        self._probes = 0  # 其中由 connections() 自己建立的
+        self._closing = False
+        self._changed = threading.Condition()
+        self._thread = threading.Thread(target=self._accept, daemon=True)
+        self._thread.start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self._listener.getsockname()[1]}"
+
+    def _accept(self) -> None:
+        while True:
+            try:
+                connection, _ = self._listener.accept()
+            except OSError:
+                return
+            if self._closing:
+                connection.close()
+                return
+            # 先數再關：對方看到關閉時，這個連線已經數過了。
+            with self._changed:
+                self._accepted += 1
+                self._changed.notify_all()
+            connection.close()
+
+    def connections(self) -> int:
+        """呼叫之前的連線數，不含本方法自己建立的。
+
+        自己連一次並等對方關閉：連線依序被接受，之前的那時都數過了。
+        """
+        with socket.create_connection(self._listener.getsockname(), timeout=10) as probe:
+            probe.recv(1)
+        self._probes += 1
+        with self._changed:
+            counted = self._changed.wait_for(lambda: self._accepted >= self._probes, timeout=10)
+            assert counted, "計數伺服器沒有接受自己的連線"
+            return self._accepted - self._probes
+
+    def close(self) -> None:
+        # 關閉監聽不一定喚醒 accept，所以自己連一次。
+        self._closing = True
+        socket.create_connection(self._listener.getsockname(), timeout=10).close()
+        self._thread.join()
+        self._listener.close()
+
+
+@pytest.fixture
+def counting_proxy() -> Iterator[CountingProxy]:
+    proxy = CountingProxy()
+    try:
+        yield proxy
+    finally:
+        proxy.close()
 
 
 CASE_LANES = ("alpha", "beta", "gamma")

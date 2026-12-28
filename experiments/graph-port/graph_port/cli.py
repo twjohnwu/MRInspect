@@ -1,4 +1,4 @@
-"""run 的選項、檢查與 exit code（REQ-05）。"""
+"""run 與 resume 的選項、檢查與 exit code（REQ-05、REQ-07）。"""
 
 import argparse
 import asyncio
@@ -7,7 +7,7 @@ import sys
 from functools import partial
 from pathlib import Path
 
-from graph_port import checkpoints, providers, results, runner
+from graph_port import checkpoints, extended, providers, results, runner
 from graph_port.clock import ClockError, FileClock, MonotonicClock, Pacer
 from graph_port.graph import Deps, build_graph
 from graph_port.helper import HelperError
@@ -15,6 +15,8 @@ from graph_port.manifest import Manifest, ManifestError, PromptError, load
 
 # 兩個請求的預設間隔秒數（internal/toolselecteval/options.go）。
 DEFAULT_INTERVAL = 13.0
+# 在 --runs-dir 裡。
+CHECKPOINT_FILE = "checkpoints.sqlite"
 # --runs 與 --attempts 可以給的值（internal/qualityeval 的上限是 3）。
 ONE_TO_THREE = (1, 2, 3)
 
@@ -55,6 +57,12 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--test-graph-version", type=int, default=checkpoints.GRAPH_VERSION, help="for tests"
     )
+    resume = commands.add_parser("resume")
+    resume.add_argument("thread_id")
+    resume.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    resume.add_argument(
+        "--confirm", required=True, help='comma-separated ids of the true findings, or ""'
+    )
     return parser
 
 
@@ -69,8 +77,6 @@ def _case_ids(manifest: Manifest, chosen: list[str] | None) -> list[str]:
 
 
 async def _run(args: argparse.Namespace, api_key: str) -> int:
-    if args.graph != "port":
-        raise UsageError(f"--graph {args.graph} is not implemented yet")
     if not api_key:
         raise UsageError("AI_PROVIDER_KEY is not set")
     manifest = load(args.dump_dir)
@@ -90,13 +96,17 @@ async def _run(args: argparse.Namespace, api_key: str) -> int:
     review_timeout = args.review_timeout
     if review_timeout is None:
         review_timeout = runner.BASE_REVIEW_TIMEOUT + args.interval * len(manifest.enabled_lanes)
+    if args.graph == "extended":
+        build, flow = extended.build_graph, extended.flow(args.runs_dir)
+    else:
+        build, flow = build_graph, runner.port_flow(args.runs_dir, args.attempts)
     options = runner.Options(
         case_ids=case_ids,
         runs=args.runs,
         attempts=args.attempts,
         review_timeout=review_timeout,
         graph_version=args.test_graph_version,
-        result_file=results.result_file(args.runs_dir, args.attempts),
+        flow=flow,
     )
     deps = Deps(
         manifest,
@@ -107,17 +117,33 @@ async def _run(args: argparse.Namespace, api_key: str) -> int:
         pacer=Pacer(args.interval, clock),
         attempts=args.attempts,
     )
-    async with checkpoints.open_saver(args.runs_dir / "checkpoints.sqlite") as saver:
-        succeeded = await runner.run(
-            build_graph(saver, deps), manifest, options, requests_sent=lambda: deps.requests
+    async with checkpoints.open_saver(args.runs_dir / CHECKPOINT_FILE) as saver:
+        return await runner.run(
+            build(saver, deps), manifest, options, requests_sent=lambda: deps.requests
         )
-    return 0 if succeeded else 1
+
+
+async def _resume(args: argparse.Namespace) -> int:
+    """不需要 key，不讀 manifest，不呼叫 gohelper，不送請求。"""
+    file = args.runs_dir / CHECKPOINT_FILE
+    if not file.is_file():
+        raise UsageError(f"there is no checkpoint file {file}")
+    async with checkpoints.open_saver(file) as saver:
+        summary = await extended.resume(
+            extended.build_graph(saver, None),
+            args.thread_id,
+            args.confirm,
+            results.extended_file(args.runs_dir),
+        )
+    runner.print_line(summary)
+    return 0
 
 
 def main(argv: list[str], api_key: str) -> int:
     args = _parser().parse_args(argv)
     try:
-        return asyncio.run(_run(args, api_key))
+        command = _resume(args) if args.command == "resume" else _run(args, api_key)
+        return asyncio.run(command)
     except (
         UsageError,
         ManifestError,
@@ -126,6 +152,7 @@ def main(argv: list[str], api_key: str) -> int:
         ClockError,
         results.ResultError,
         checkpoints.CheckpointError,
+        extended.ResumeError,
     ) as exc:
         print(f"graph_port: {exc}", file=sys.stderr)
         return 1
