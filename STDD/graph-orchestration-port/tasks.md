@@ -155,7 +155,7 @@ flowchart LR
   - Spec re-check：REQ-08 的欄位名稱、`null` 的處理、哪些行算進總計。
   - 驗證：`pytest tests/test_results.py::test_result_line_and_usage`
 
-- [ ] `T3` [INFRA] 比較筆記與整體檢查
+- [x] `T3` [INFRA] 比較筆記與整體檢查
   - 理由：只有一個五個標題的檔案與整體檢查，行為已由前面各任務的情境涵蓋。
   - 內容：新增 `experiments/graph-port/NOTES.md`，只有 REQ-09 的五個標題，內容留空給使用者寫。
   - 驗證 1（repo 根目錄，依序執行）：`make build && env -u GEMINI_MODEL -u MRI_RAG_SOURCE -u MRI_RAG_STORE -u MRI_AI_LOG_DIR -u MRI_RAG_EMBEDDINGS -u MRI_EMBED_PROVIDER -u MRI_RAG_EMBED_KEY make test && make lint-lane-ids && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --max-issues-per-linter=0 --max-same-issues=0 && make vuln`
