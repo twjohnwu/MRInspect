@@ -52,7 +52,7 @@ async def _run(args: argparse.Namespace, api_key: str) -> int:
     generate = partial(adapter, settings=manifest.settings, api_key=api_key, base_url=base_url)
     async with checkpoints.open_saver(args.runs_dir / "checkpoints.sqlite") as saver:
         graph = build_graph(saver, Deps(manifest, generate, args.helper.resolve()))
-        complete = await runner.run(graph, manifest, args.runs)
+        complete = await runner.run(graph, manifest, args.runs, args.runs_dir / "graph.jsonl")
     return 0 if complete else 1
 
 

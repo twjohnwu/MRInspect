@@ -103,7 +103,7 @@ flowchart LR
   - 驗證 4（`experiments/graph-port/`）：`pytest tests/test_providers.py::test_request_settings_errors_and_key`
   - 驗證 5（`experiments/graph-port/`）：`pytest tests/test_providers.py -k test_sdk_probe`
 
-- [ ] `S-05` [NEW] 移植圖與 Go 版的結果相同
+- [x] `S-05` [NEW] 移植圖與 Go 版的結果相同
   - 新增 `graph_port/results.py`；完成 `graph.py` 的合併結果與 `runner.py` 的寫結果行。
   - RED：寫 `experiments/graph-port/tests/test_parity.py::test_same_replies_same_result`，7 組回應各一個參數。
   - Verify RED：因為沒有 `graph.jsonl` 而失敗。
