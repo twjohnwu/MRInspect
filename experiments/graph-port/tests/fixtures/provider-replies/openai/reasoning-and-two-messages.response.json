@@ -1,0 +1,53 @@
+{
+  "id": "resp_fake",
+  "object": "response",
+  "output": [
+    {
+      "type": "reasoning",
+      "id": "rs_fake",
+      "summary": [],
+      "content": [
+        {
+          "type": "output_text",
+          "text": "REASONING-MUST-NOT-APPEAR "
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "id": "msg_fake",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "first ",
+          "annotations": []
+        },
+        {
+          "type": "output_text",
+          "text": "second ",
+          "annotations": []
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "id": "msg_fake",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "third",
+          "annotations": []
+        }
+      ]
+    }
+  ],
+  "usage": {
+    "input_tokens": 11,
+    "output_tokens": 7,
+    "total_tokens": 18
+  }
+}

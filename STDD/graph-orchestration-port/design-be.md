@@ -247,7 +247,7 @@ sequenceDiagram
 |---|---|---|---|---|---|
 | `openai` | `openai`，`AsyncOpenAI(max_retries=0)`，`responses.with_raw_response.create` | `model`、`input`、`max_output_tokens`、`store=False` | `output[]` 中 `type` 是 `message`、空字串或沒有的項目，串接 `content[].text` | `usage.input_tokens`、`usage.output_tokens` | `https://api.openai.com/v1` |
 | `anthropic` | `anthropic`，`AsyncAnthropic(max_retries=0)`，`messages.with_raw_response.create` | `model`、`max_tokens`、一則 `user` 訊息 | 只看 `content[0]` | `usage.input_tokens`、`usage.output_tokens` | `https://api.anthropic.com` |
-| `gemini` | `google-genai`，`Client(vertexai=False)`，`aio.models.generate_content`，`HttpRetryOptions(attempts=1)`，`should_return_http_response=True` | `model`、`contents`、`max_output_tokens`、`temperature` | `candidates[0].content.parts[]`，略過 `thought` 為真的，串接 `text` | `usageMetadata` 的 `promptTokenCount`；輸出是 `candidatesTokenCount` 加 `thoughtsTokenCount` | `https://generativelanguage.googleapis.com` |
+| `gemini` | `google-genai`，`Client(vertexai=False)`，`aio.models.generate_content`，`HttpRetryOptions(attempts=1)`，`HttpOptions(api_version="v1beta")`，`should_return_http_response=True` | `model`、`contents`、`max_output_tokens`、`temperature` | `candidates[0].content.parts[]`，略過 `thought` 為真的，串接 `text` | `usageMetadata` 的 `promptTokenCount`；輸出是 `candidatesTokenCount` 加 `thoughtsTokenCount` | `https://generativelanguage.googleapis.com` |
 
 - **`--base-url`** 換掉上表最後一欄。`openai` 的值要包含 `/v1`。檢查只接受 `https`；主機是 `127.0.0.1`、`::1` 或 `localhost` 時也接受 `http`。
 - **單次時限。** 用 `asyncio.timeout(settings.timeout_ms / 1000)` 包住整個呼叫，因為 HTTP client 的時限可能是分段計算的，Go 的是整個請求的總時間。同時把同一個值交給 SDK：前兩者以秒，`google-genai` 以毫秒。
@@ -256,7 +256,7 @@ sequenceDiagram
 
 | 發生的事 | 結果 |
 |---|---|
-| HTTP 狀態不是 2xx、連線錯誤、SDK 的任何例外 | `ProviderError`，lane 失敗種類 `generate` |
+| HTTP 狀態被 Go 的 provider 視為失敗（實測 2026-12-28，與 Go 逐一對照：`openai` 不是 200；`anthropic` 400 以上；`gemini` 不是 2xx）、連線錯誤、SDK 的任何例外 | `ProviderError`，lane 失敗種類 `generate` |
 | 超過單次時限 | 同上 |
 | 回應不是 JSON、欄位型別不對、取不到文字 | 同上 |
 | `anthropic` 的第一個區塊是 `text` 但是空字串 | 不是錯誤，空字串交給 `parse`，種類 `parse` |
@@ -331,7 +331,7 @@ lock 檔依產生它的 Python 版本與作業系統解析。換平台後安裝�
 | `should_return_http_response=True` 時 `sdk_http_response.body` 是完整內容，而且這個設定不會送到伺服器 | 試驗：本機假伺服器收到的請求本文，欄位名稱恰好是預期的那一組，沒有多出這個設定；`sdk_http_response.body` 與假伺服器送出的內容相同 |
 | 單獨的 surrogate 跳脫經標準庫 `json.loads` 後留在字串裡，SDK 沒有先解析而出錯 | S-04、S-05 |
 | `max_retries=0` 與 `attempts=1` 時，HTTP 500、連線中斷、逾時都只有一個請求 | S-06 |
-| `google-genai` 的 `timeout` 以毫秒計；`base_url` 後面會接上 API 版本與路徑 | 試驗：本機假伺服器收到的請求路徑恰好是預期值；不包外層的 `asyncio.timeout`，量到單次呼叫在設定的毫秒數附近逾時（假伺服器延後固定秒數就回應，單位若是秒，測試會失敗而不是卡住） |
+| `google-genai` 的 `timeout` 以毫秒計；`base_url` 後面會接上 API 版本與路徑 | 試驗：本機假伺服器收到的請求路徑恰好是預期值；不包外層的 `asyncio.timeout`，量到單次呼叫在設定的毫秒數附近逾時（假伺服器延後固定秒數就回應，單位若是秒，測試會失敗而不是卡住）。實測（2026-12-28）：時限以毫秒計；`google-genai` 3.12.0 預設的 API 版本是 `v1`，Go 的 client 預設是 `v1beta`，所以轉接函式明確設定 `api_version="v1beta"`，請求路徑才與 Go 相同 |
 | 刪掉前綴變數後，SDK 沒有從其他地方讀到 base URL、標頭或憑證 | S-06 |
 
 ## 安全

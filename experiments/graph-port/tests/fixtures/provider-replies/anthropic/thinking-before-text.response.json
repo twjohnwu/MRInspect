@@ -1,0 +1,22 @@
+{
+  "id": "msg_fake",
+  "type": "message",
+  "role": "assistant",
+  "model": "fake-model",
+  "content": [
+    {
+      "type": "thinking",
+      "thinking": "hidden",
+      "signature": "sig"
+    },
+    {
+      "type": "text",
+      "text": "one reply"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 11,
+    "output_tokens": 7
+  }
+}

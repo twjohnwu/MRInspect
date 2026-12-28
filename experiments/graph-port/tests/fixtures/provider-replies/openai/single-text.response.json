@@ -1,0 +1,24 @@
+{
+  "id": "resp_fake",
+  "object": "response",
+  "output": [
+    {
+      "type": "message",
+      "id": "msg_fake",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "one reply",
+          "annotations": []
+        }
+      ]
+    }
+  ],
+  "usage": {
+    "input_tokens": 11,
+    "output_tokens": 7,
+    "total_tokens": 18
+  }
+}

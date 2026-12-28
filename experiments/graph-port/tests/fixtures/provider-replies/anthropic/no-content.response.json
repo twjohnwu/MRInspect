@@ -1,0 +1,12 @@
+{
+  "id": "msg_fake",
+  "type": "message",
+  "role": "assistant",
+  "model": "fake-model",
+  "content": [],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 11,
+    "output_tokens": 7
+  }
+}

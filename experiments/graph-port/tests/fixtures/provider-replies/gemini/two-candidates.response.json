@@ -1,0 +1,31 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "role": "model",
+        "parts": [
+          {
+            "text": "first"
+          }
+        ]
+      },
+      "finishReason": "STOP"
+    },
+    {
+      "content": {
+        "role": "model",
+        "parts": [
+          {
+            "text": "second"
+          }
+        ]
+      },
+      "finishReason": "STOP"
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 11,
+    "candidatesTokenCount": 5,
+    "thoughtsTokenCount": 2
+  }
+}

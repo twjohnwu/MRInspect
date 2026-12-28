@@ -80,7 +80,8 @@ flowchart LR
   - Spec re-check：7 列都有對應的測試。
   - 驗證：`pytest tests/test_probe.py`
 
-- [ ] `S-04,S-06` [NEW] 三個 provider 的轉接函式
+- [x] `S-04,S-06` [NEW] 三個 provider 的轉接函式
+  - 實作紀錄：`clock.py` 沒有在這個任務建立，留給「間隔、停止規則與接著跑」的任務；在那之前 `--interval` 只接受 0。
   - 兩個 scenario 共用 `tests/test_providers.py`，所以合成一個任務，分兩輪做。第二輪要能執行 `run`，所以這裡會做出最小的一條路：清環境變數、選項、讀 manifest、lane 與合併節點、checkpoint 開檔、stdout 每次一行（含 `failed_lanes`）。結果檔與沿用留給後面的任務。
   - 新增 `tests/fixtures/provider-replies/<provider>/<案例>.response.json` 與 `<案例>.expected.json`；`graph_port/` 的 `__init__.py`、`__main__.py`、`environment.py`、`cli.py`、`manifest.py`、`helper.py`、`providers.py`、`clock.py`、`graph.py`、`checkpoints.py`、`runner.py`。`conftest.py` 加上假伺服器、測試題庫、每個測試階段只建置一次的 `gohelper`。
   - SDK 試驗（第一輪之前）：`conftest.py` 的假伺服器建好後，在 `tests/test_providers.py` 寫 design-be.md 裡要放在這個檔的 3 列「試驗」，測試名稱以 `test_sdk_probe_` 開頭；只用 SDK 與小圖，不需要轉接函式。它們不放 `tests/test_probe.py`。先把預期值寫反確認會紅，改回後下面第 5 個指令通過；不符時先回報。

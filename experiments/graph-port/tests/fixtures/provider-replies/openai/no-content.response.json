@@ -1,0 +1,10 @@
+{
+  "id": "resp_fake",
+  "object": "response",
+  "output": [],
+  "usage": {
+    "input_tokens": 11,
+    "output_tokens": 7,
+    "total_tokens": 18
+  }
+}

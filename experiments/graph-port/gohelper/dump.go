@@ -103,6 +103,7 @@ func newPromptDir(s setup, started time.Time) promptDir {
 			Provider:    string(s.cfg.AIProvider),
 			Model:       s.cfg.Providers[s.cfg.AIProvider].Model,
 			LaneOrder:   []string{},
+			Settings:    requestSettings(s.cfg),
 		},
 		prompts: map[string]string{},
 	}
