@@ -13,6 +13,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Send
 
 from graph_port import helper
+from graph_port.clock import ClockError, Pacer
 from graph_port.manifest import Manifest, PromptError
 from graph_port.providers import ProviderError, Reply
 
@@ -45,6 +46,8 @@ class Deps:
     manifest: Manifest
     generate: Callable[[str, str], Awaitable[Reply]]  # (prompt, model)；key 在裡面
     helper: Path
+    pacer: Pacer
+    attempts: int  # 每個 lane 的嘗試次數
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # 一次一個 lane
     failure: type[Exception] | None = None  # 讓整個指令停止的例外類別
 
@@ -52,11 +55,10 @@ class Deps:
 def build_graph(saver: BaseCheckpointSaver, deps: Deps) -> CompiledStateGraph:
     manifest = deps.manifest
 
-    async def review_lane(case_id: str, lane: str) -> LaneResult:
-        entry = manifest.prompt_entry(case_id, lane)
-        prompt = manifest.read_prompt(entry)
+    async def attempt(lane: str, prompt: str, model: str) -> LaneResult:
+        await deps.pacer.wait()  # 緊接著就是請求
         try:
-            reply = await deps.generate(prompt, entry["model"])
+            reply = await deps.generate(prompt, model)
         except ProviderError as exc:
             print(exc, file=sys.stderr)  # 請求失敗的訊息只在這裡印
             return {"ok": False, "kind": "generate", "findings": []}
@@ -65,13 +67,23 @@ def build_graph(saver: BaseCheckpointSaver, deps: Deps) -> CompiledStateGraph:
             return {"ok": False, "kind": "parse", "findings": []}
         return {"ok": True, "kind": None, "findings": parsed["findings"]}
 
+    async def review_lane(case_id: str, lane: str) -> LaneResult:
+        """失敗就重送原本的 prompt，回傳最後一次嘗試的結果。"""
+        entry = manifest.prompt_entry(case_id, lane)
+        prompt = manifest.read_prompt(entry)
+        for _ in range(deps.attempts):
+            result = await attempt(lane, prompt, entry["model"])
+            if result["ok"]:
+                break
+        return result
+
     async def lane_node(payload: dict[str, Any]) -> dict[str, Any]:
         async with deps.lock:
             if deps.failure is not None:
                 raise deps.failure("another lane stopped the run")
             try:
                 result = await review_lane(payload["case"], payload["lane"])
-            except (helper.HelperError, PromptError) as exc:
+            except (helper.HelperError, PromptError, ClockError) as exc:
                 deps.failure = type(exc)  # 放開鎖之前設旗標
                 raise
         return {"lane_results": {payload["lane"]: result}}

@@ -38,7 +38,9 @@ async def open_saver(file: Path) -> AsyncIterator[AsyncSqliteSaver]:
         await context.__aexit__(None, None, None)
 
 
-def thread_id(graph: str, manifest: Manifest, case_id: str, run: int, attempts: int) -> str:
+def thread_id(
+    graph: str, manifest: Manifest, case_id: str, run: int, attempts: int, version: int
+) -> str:
     case = manifest.cases[case_id]
     content = {
         "provider": manifest.provider,
@@ -48,7 +50,7 @@ def thread_id(graph: str, manifest: Manifest, case_id: str, run: int, attempts: 
         "settings": manifest.settings,
         "attempts": attempts,
         "graph": graph,
-        "graph_version": GRAPH_VERSION,
+        "graph_version": version,
     }
     encoded = json.dumps(content, sort_keys=True, separators=(",", ":")).encode()
     return f"{graph}:{case_id}:{run}:{hashlib.sha256(encoded).hexdigest()[:16]}"

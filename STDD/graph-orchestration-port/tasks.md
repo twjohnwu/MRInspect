@@ -114,7 +114,7 @@ flowchart LR
   - 驗證：`pytest tests/test_parity.py::test_same_replies_same_result`
   - 這個任務到「延伸圖」為止的測試，讀 stdout 時只看有 `case` 欄位的行。最後一行的用量總計在「結果與用量」的任務才加入。
 
-- [ ] `S-07` [NEW] 間隔、停止規則與接著跑
+- [x] `S-07` [NEW] 間隔、停止規則與接著跑
   - 完成 `clock.py`、`runner.py`、`cli.py` 的全部選項，以及 `results.py` 讀取結果行。
   - RED：寫 `experiments/graph-port/tests/test_run_settings.py`，涵蓋四組與最後的四個不合法選項。
   - Verify RED：因為沒有間隔與停止規則而失敗。

@@ -2,26 +2,39 @@
 
 import argparse
 import asyncio
+import math
 import sys
 from functools import partial
 from pathlib import Path
 
-from graph_port import checkpoints, providers, runner
+from graph_port import checkpoints, providers, results, runner
+from graph_port.clock import ClockError, FileClock, MonotonicClock, Pacer
 from graph_port.graph import Deps, build_graph
 from graph_port.helper import HelperError
-from graph_port.manifest import ManifestError, PromptError, load
+from graph_port.manifest import Manifest, ManifestError, PromptError, load
+
+# 兩個請求的預設間隔秒數（internal/toolselecteval/options.go）。
+DEFAULT_INTERVAL = 13.0
+# --runs 與 --attempts 可以給的值（internal/qualityeval 的上限是 3）。
+ONE_TO_THREE = (1, 2, 3)
 
 
 class UsageError(Exception):
     """送出請求前就能發現的問題。"""
 
 
-def _interval(value: str) -> float:
-    if float(value) != 0:
-        raise argparse.ArgumentTypeError(
-            "request intervals are not implemented yet; only 0 is accepted"
-        )
-    return 0.0
+def _seconds(value: str) -> float:
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds < 0:
+        raise argparse.ArgumentTypeError("must be a number of seconds, 0 or more")
+    return seconds
+
+
+def _positive_seconds(value: str) -> float:
+    seconds = _seconds(value)
+    if seconds == 0:
+        raise argparse.ArgumentTypeError("must be more than 0 seconds")
+    return seconds
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -30,17 +43,38 @@ def _parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run")
     run.add_argument("--dump-dir", type=Path, default=Path("runs/prompts"))
     run.add_argument("--runs-dir", type=Path, default=Path("runs"))
-    run.add_argument("--runs", type=int, default=3)
-    run.add_argument("--interval", type=_interval, default=0.0)
+    run.add_argument("--case", action="append", help="repeatable; default: every case")
+    run.add_argument("--runs", type=int, choices=ONE_TO_THREE, default=3)
+    run.add_argument("--attempts", type=int, choices=ONE_TO_THREE, default=1)
+    run.add_argument("--interval", type=_seconds, default=DEFAULT_INTERVAL)
+    run.add_argument("--graph", choices=("port", "extended"), default="port")
     run.add_argument("--helper", type=Path, default=Path("bin/gohelper"))
     run.add_argument("--base-url", help="default: the official URL of the provider")
+    run.add_argument("--test-clock", type=Path, help="for tests: a file holding the seconds")
+    run.add_argument("--review-timeout", type=_positive_seconds, help="for tests: seconds")
+    run.add_argument(
+        "--test-graph-version", type=int, default=checkpoints.GRAPH_VERSION, help="for tests"
+    )
     return parser
 
 
+def _case_ids(manifest: Manifest, chosen: list[str] | None) -> list[str]:
+    """要跑的題，依 manifest 的順序。"""
+    if chosen is None:
+        return list(manifest.cases)
+    unknown = [case_id for case_id in chosen if case_id not in manifest.cases]
+    if unknown:
+        raise UsageError(f"the manifest has no case {unknown[0]!r}")
+    return [case_id for case_id in manifest.cases if case_id in chosen]
+
+
 async def _run(args: argparse.Namespace, api_key: str) -> int:
+    if args.graph != "port":
+        raise UsageError(f"--graph {args.graph} is not implemented yet")
     if not api_key:
         raise UsageError("AI_PROVIDER_KEY is not set")
     manifest = load(args.dump_dir)
+    case_ids = _case_ids(manifest, args.case)
     adapter = providers.REGISTRY.get(manifest.provider)
     if adapter is None:
         raise UsageError(f"unknown provider {manifest.provider!r}")
@@ -49,17 +83,47 @@ async def _run(args: argparse.Namespace, api_key: str) -> int:
         providers.check_base_url(base_url)
     except ValueError as exc:
         raise UsageError(str(exc)) from None
-    generate = partial(adapter, settings=manifest.settings, api_key=api_key, base_url=base_url)
+    clock = MonotonicClock()
+    if args.test_clock is not None:
+        clock = FileClock(args.test_clock)
+        clock.now()  # 讀不到就在送出請求前結束
+    review_timeout = args.review_timeout
+    if review_timeout is None:
+        review_timeout = runner.BASE_REVIEW_TIMEOUT + args.interval * len(manifest.enabled_lanes)
+    options = runner.Options(
+        case_ids=case_ids,
+        runs=args.runs,
+        attempts=args.attempts,
+        review_timeout=review_timeout,
+        graph_version=args.test_graph_version,
+        result_file=results.result_file(args.runs_dir, args.attempts),
+    )
+    deps = Deps(
+        manifest,
+        generate=partial(
+            adapter, settings=manifest.settings, api_key=api_key, base_url=base_url
+        ),
+        helper=args.helper.resolve(),
+        pacer=Pacer(args.interval, clock),
+        attempts=args.attempts,
+    )
     async with checkpoints.open_saver(args.runs_dir / "checkpoints.sqlite") as saver:
-        graph = build_graph(saver, Deps(manifest, generate, args.helper.resolve()))
-        complete = await runner.run(graph, manifest, args.runs, args.runs_dir / "graph.jsonl")
-    return 0 if complete else 1
+        succeeded = await runner.run(build_graph(saver, deps), manifest, options)
+    return 0 if succeeded else 1
 
 
 def main(argv: list[str], api_key: str) -> int:
     args = _parser().parse_args(argv)
     try:
         return asyncio.run(_run(args, api_key))
-    except (UsageError, ManifestError, PromptError, HelperError, checkpoints.CheckpointError) as exc:
+    except (
+        UsageError,
+        ManifestError,
+        PromptError,
+        HelperError,
+        ClockError,
+        results.ResultError,
+        checkpoints.CheckpointError,
+    ) as exc:
         print(f"graph_port: {exc}", file=sys.stderr)
         return 1

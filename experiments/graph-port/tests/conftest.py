@@ -7,7 +7,7 @@ import os
 import subprocess
 import threading
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -124,6 +124,8 @@ class FakeProviderServer:
 
     def __init__(self) -> None:
         self.requests: list[RecordedRequest] = []
+        self.max_in_flight = 0  # 同時在處理中（收到、還沒回應）的請求數的最大值
+        self._in_flight = 0
         # 依請求內容（例如是哪個 lane 的 prompt）決定回應。
         self.respond: Callable[[RecordedRequest], Reply | Close | Hang] | None = None
         self._script: deque[Reply | Close | Hang] = deque()
@@ -163,6 +165,8 @@ class FakeProviderServer:
                 request = RecordedRequest(self.path, headers, body)
                 with fake._lock:
                     fake.requests.append(request)
+                    fake._in_flight += 1
+                    fake.max_in_flight = max(fake.max_in_flight, fake._in_flight)
                     step = fake._script.popleft() if fake._script else None
                 if step is None and fake.respond is not None:
                     step = fake.respond(request)
@@ -177,6 +181,9 @@ class FakeProviderServer:
                     self.close_connection = True
                     return
                 fake._closing.wait(step.delay)
+                # 在送出回應之前減掉：呼叫端收到回應後立刻送下一個，不算重疊。
+                with fake._lock:
+                    fake._in_flight -= 1
                 try:
                     self.send_response(step.status)
                     self.send_header("content-type", "application/json")
@@ -216,36 +223,44 @@ def lane_declaration(lane: str) -> str:
     return declaration + ("    model: gpt-5\n" if lane == "gamma" else "")
 
 
-@pytest.fixture
-def case_set(tmp_path: Path) -> Path:
-    """gohelper dump 的工作目錄：一題、三個啟用的 lane。
+def write_case_set(root: Path, case_ids: Sequence[str], lanes: Sequence[str]) -> Path:
+    """gohelper dump 的工作目錄：指定的題與啟用的 lane。
 
     題庫與 diff 在 dump 的預設位置 eval/quality-cases.yaml 與 eval/quality-cases/。
     """
     changed = "testdata/quality-fixture/alpha.go"
     files = {
-        "eval/quality-cases.yaml": (
-            f"- id: {CASE_ID}\n  kind: planted\n  diff: {CASE_ID}.diff\n"
-            f"  title: change of {CASE_ID}\n  description: a fixture change\n"
+        "eval/quality-cases.yaml": "".join(
+            f"- id: {case_id}\n  kind: planted\n  diff: {case_id}.diff\n"
+            f"  title: change of {case_id}\n  description: a fixture change\n"
             f"  regions:\n    - file: {changed}\n      start_line: 11\n      end_line: 11\n"
+            for case_id in case_ids
         ),
-        f"eval/quality-cases/{CASE_ID}.diff": (
-            f"diff --git a/{changed} b/{changed}\n--- a/{changed}\n+++ b/{changed}\n"
-            "@@ -10,3 +10,4 @@\n first := 1\n+added := 1\n second := 2\n third := 3\n"
-        ),
+        **{
+            f"eval/quality-cases/{case_id}.diff": (
+                f"diff --git a/{changed} b/{changed}\n--- a/{changed}\n+++ b/{changed}\n"
+                "@@ -10,3 +10,4 @@\n first := 1\n+added := 1\n second := 2\n third := 3\n"
+            )
+            for case_id in case_ids
+        },
         "projects/registry.yaml": "defaultSystem: demo\nservices: {}\n",
         "projects/resources.yaml": "sets: []\n",
-        "projects/lanes.yaml": "lanes:\n" + "".join(map(lane_declaration, CASE_LANES)),
+        "projects/lanes.yaml": "lanes:\n" + "".join(map(lane_declaration, lanes)),
         "projects/demo/system.yaml": "name: Demo\ndescription: a demo system\n",
         "projects/_shared/general.md": "Shared rule.\n",
-        **{f"projects/templates/{lane}.md": f"{lane} lane.\n" for lane in CASE_LANES},
+        **{f"projects/templates/{lane}.md": f"{lane} lane.\n" for lane in lanes},
     }
-    root = tmp_path / "case-set"
     for name, body in files.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body, encoding="utf-8")
     return root
+
+
+@pytest.fixture
+def case_set(tmp_path: Path) -> Path:
+    """gohelper dump 的工作目錄：一題、三個啟用的 lane。"""
+    return write_case_set(tmp_path / "case-set", (CASE_ID,), CASE_LANES)
 
 
 @pytest.fixture(scope="session")
