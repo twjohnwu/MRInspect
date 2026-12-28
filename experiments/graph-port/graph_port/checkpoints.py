@@ -1,13 +1,18 @@
-"""checkpoint 檔與 thread_id（REQ-06）。"""
+"""checkpoint 檔、thread_id、狀態的判斷與刪除（REQ-06）。"""
 
 import hashlib
 import json
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from enum import Enum, auto
 from pathlib import Path
+from typing import Any
 
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import StateSnapshot
 
 from graph_port.manifest import Manifest
 
@@ -17,6 +22,53 @@ GRAPH_VERSION = 1
 
 class CheckpointError(Exception):
     """checkpoint 檔打不開。"""
+
+
+class State(Enum):
+    """一個 thread_id 的 checkpoint 停在哪裡；已結束的再分 lane 是否都成功。"""
+
+    NONE = auto()
+    PARTIAL = auto()
+    FINISHED_OK = auto()
+    FINISHED_FAILED = auto()
+    INTERRUPTED = auto()
+
+
+@dataclass(frozen=True)
+class Saved:
+    state: State
+    values: dict[str, Any]  # checkpoint 裡的 graph state
+
+
+def _classify(snapshot: StateSnapshot) -> State:
+    if snapshot.created_at is None:
+        return State.NONE
+    if snapshot.interrupts:
+        return State.INTERRUPTED
+    # next 是空的不代表跑完：各 lane 的寫入都落地、下一個 checkpoint 還沒寫時，
+    # next 也是空的。要看 merge 寫的 findings 在不在。
+    if snapshot.next or "findings" not in snapshot.values:
+        return State.PARTIAL
+    lanes = snapshot.values["lane_results"].values()
+    return State.FINISHED_OK if all(lane["ok"] for lane in lanes) else State.FINISHED_FAILED
+
+
+def config(thread: str) -> dict[str, Any]:
+    """configurable 的簡單值會複製進 checkpoint，只放 thread_id。"""
+    return {"configurable": {"thread_id": thread}}
+
+
+async def read(graph: CompiledStateGraph, thread: str) -> Saved:
+    snapshot = await graph.aget_state(config(thread))
+    return Saved(_classify(snapshot), snapshot.values)
+
+
+async def delete(graph: CompiledStateGraph, thread: str) -> None:
+    """只能在背景寫入都結束之後呼叫，否則寫入可能在刪除之後才落地。
+
+    ainvoke 正常返回時寫入已經結束；被取消（逾時）時不一定，由呼叫端等。
+    """
+    await graph.checkpointer.adelete_thread(thread)
 
 
 @asynccontextmanager

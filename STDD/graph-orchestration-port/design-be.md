@@ -157,7 +157,9 @@ class ExtendedState(ReviewState, total=False):
 | `None` | — | — | 沒有 checkpoint |
 | 有值 | 不是空的 | — | 停在中斷點 |
 | 有值 | 空的 | 不是空的 | 跑到一半 |
-| 有值 | 空的 | 空的 | 已結束 |
+| 有值 | 空的 | 空的 | 值裡有 `findings` 才是已結束，否則是跑到一半（見下） |
+
+實測（2026-12-28）：`next` 是空的不代表已結束。只有輸入的 checkpoint 與它的待處理寫入、或 lane 的寫入都在但合併還沒跑時，`next` 也是空的。所以「已結束」另外要求狀態的值裡有 `findings`；沒有就算「跑到一半」，用 `ainvoke(None)` 接著跑，兩種情況都量過會正確跑完。「已結束」在程式裡再分成每個 lane 都成功與有 lane 失敗兩種，決策表才只需要兩個輸入。
 
 ## 圖外的執行迴圈
 
@@ -172,7 +174,7 @@ class ExtendedState(ReviewState, total=False):
 | 連續 3 次未完成就停、寫不進就停 | 圖外 | 跨審查的狀態，而且沿用存檔時根本不進圖 |
 | 決策表、寫結果行、刪 checkpoint | 圖外 | 寫結果行失敗時 checkpoint 必須還在，下次才能補寫 |
 
-- **刪 checkpoint 的時機。** 逾時或有 lane 失敗時，等 `ainvoke` 完全返回之後才呼叫 `adelete_thread`，避免背景寫入在刪除之後才落地。
+- **刪 checkpoint 的時機。** 逾時或有 lane 失敗時，等 `ainvoke` 完全返回之後才呼叫 `adelete_thread`，避免背景寫入在刪除之後才落地。實測（2026-12-28）：`ainvoke` 正常返回時（含有 lane 失敗），背景寫入已經做完；審查逾時的時候不保證。所以逾時時先等這次 `ainvoke` 期間建立的每個 task 都結束，再呼叫 `adelete_thread`；這段等待不算在審查時限裡。
 - **`NodeTimeoutError`。** 這個設計不用 LangGraph 的節點逾時，所以不會收到它。spec 的試驗仍要做，它記錄的是「只攔 `TimeoutError` 不夠」這件事，供日後改用節點逾時的人參考。
 - **不預先檢查結果檔能不能寫。** spec 的 S-09 要求先送完一次審查才發現寫不進去。
 - **`origin`。** 這個行程為這一次送過至少一個請求就是 `sent`；沒送過而由 checkpoint 得到結果是 `checkpoint`。只有 `sent` 會改變連續未完成的計數；例外是停在中斷點的審查：它是 `complete`，但即使是 `sent`，連續未完成的計數也不加一、不歸零（spec：停在中斷點不進這個計數）。
@@ -310,18 +312,18 @@ lock 檔依產生它的 Python 版本與作業系統解析。換平台後安裝�
 
 ## 未執行、需在實作機確認
 
-以下都只讀過套件原始碼或是推論，**沒有執行過**。前 7 列是 spec 的 S-03 表格；不符時停下來回報。後面各列是這個設計另外依賴的；標「試驗」的各加一個測試：`configurable`、`should_return_http_response`、`google-genai` 時限與路徑這三列放在 `tests/test_providers.py`，其餘放在 `tests/test_probe.py`。不符時先回報，再決定改法。
+以下在設計時都只讀過套件原始碼或是推論，**當時沒有執行過**；實作時量過的列，在該列寫明「實測」與日期。前 7 列是 spec 的 S-03 表格；不符時停下來回報。後面各列是這個設計另外依賴的；標「試驗」的各加一個測試：`configurable`、`should_return_http_response`、`google-genai` 時限與路徑這三列放在 `tests/test_providers.py`，其餘放在 `tests/test_probe.py`。不符時先回報，再決定改法。
 
 | 依賴的行為 | 由什麼確認 |
 |---|---|
 | lane 完成後行程被強制結束，結果還在；以 `None` 再呼叫只跑缺的 lane | S-03 第 1 列、S-08 |
-| `aget_state` 能分辨四種狀態；對已結束的 `thread_id` 以 `None` 呼叫不執行節點 | S-03 第 2 列、S-09 |
+| `aget_state` 加上值裡有沒有 `findings` 能分辨四種狀態（光看 `next` 不夠，見「checkpointer」）；對已結束的 `thread_id` 以 `None` 呼叫不執行節點 | S-03 第 2 列、S-09 |
 | `adelete_thread` 刪掉全部 checkpoint | S-03 第 3 列、S-09 |
 | 續跑時 `interrupt()` 的節點從頭執行 | S-03 第 4 列、S-10 |
 | 節點逾時是 `NodeTimeoutError`，不是 `TimeoutError` 的子類別 | S-03 第 5 列 |
 | `max_concurrency` 是 1 時依 `Send` 的順序一次一個。設計沒有用它，試驗仍要做 | S-03 第 6 列 |
 | 三個 SDK 的用量欄位名稱 | S-03 第 7 列、S-11 |
-| 外層的 `asyncio.timeout` 取消 `ainvoke` 時，它等背景寫入做完才返回，所以之後的 `adelete_thread` 不會漏（`langgraph/pregel/_executor.py:189-210`） | 試驗、S-09 |
+| 外層的 `asyncio.timeout` 取消 `ainvoke` 時，它**不一定**等背景寫入做完才返回：取消若落在 LangGraph 結束時的等待（`langgraph/pregel/_executor.py:189-214` 的 `asyncio.wait(tasks)`），被取消的只有那個等待，寫入的 task 還在跑，可能在 `adelete_thread` 之後落地（實測 2026-12-28）。原本的寫法（等它做完才返回）實測不成立，做法見「圖外的執行迴圈」 | `tests/test_checkpoint_race.py` |
 | 不設 `max_concurrency`、節點內用同一個 `asyncio.Lock` 時，依 `Send` 的順序一次一個，而且前一個 lane 的結果在下一個 lane 執行中就已寫進檔案 | 試驗、S-07、S-08 |
 | 用 `Send` 啟動的節點只收到 payload，而且讀得到 `config` 的 `thread_id` | 試驗、S-05 |
 | 節點丟出例外後，已完成的 lane 仍在 checkpoint，以 `None` 可以續跑 | 試驗 |

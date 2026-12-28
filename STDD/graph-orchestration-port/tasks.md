@@ -124,7 +124,7 @@ flowchart LR
   - Spec re-check：REQ-05 的選項表與每一條規則逐項對照；沿用的次不改變計數。
   - 驗證：`pytest tests/test_run_settings.py`
 
-- [ ] `S-08,S-09` [NEW] checkpoint 與續跑
+- [x] `S-08,S-09` [NEW] checkpoint 與續跑
   - 完成 `checkpoints.py` 的 `thread_id` 與四種狀態，以及 `runner.py` 的決策表。
   - RED：寫 `experiments/graph-port/tests/test_checkpoint.py::test_killed_run_sends_missing_lanes_only` 與 `experiments/graph-port/tests/test_checkpoint.py::test_finished_review_is_written_or_started_over`。
   - Verify RED：第一個因為第二次又送出全部 lane 而失敗；第二個因為沒有補寫結果行而失敗。

@@ -50,6 +50,7 @@ class Deps:
     attempts: int  # 每個 lane 的嘗試次數
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # 一次一個 lane
     failure: type[Exception] | None = None  # 讓整個指令停止的例外類別
+    requests: int = 0  # 這個行程已送出的請求數
 
 
 def build_graph(saver: BaseCheckpointSaver, deps: Deps) -> CompiledStateGraph:
@@ -57,6 +58,7 @@ def build_graph(saver: BaseCheckpointSaver, deps: Deps) -> CompiledStateGraph:
 
     async def attempt(lane: str, prompt: str, model: str) -> LaneResult:
         await deps.pacer.wait()  # 緊接著就是請求
+        deps.requests += 1
         try:
             reply = await deps.generate(prompt, model)
         except ProviderError as exc:

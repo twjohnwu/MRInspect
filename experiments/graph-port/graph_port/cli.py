@@ -108,7 +108,9 @@ async def _run(args: argparse.Namespace, api_key: str) -> int:
         attempts=args.attempts,
     )
     async with checkpoints.open_saver(args.runs_dir / "checkpoints.sqlite") as saver:
-        succeeded = await runner.run(build_graph(saver, deps), manifest, options)
+        succeeded = await runner.run(
+            build_graph(saver, deps), manifest, options, requests_sent=lambda: deps.requests
+        )
     return 0 if succeeded else 1
 
 
