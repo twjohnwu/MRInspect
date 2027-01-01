@@ -70,7 +70,14 @@ flowchart LR
 
 ## Manual verification checklist
 
-- [ ] `S-13` [MANUAL] 真實模型跑一輪
+- [x] `S-13` [MANUAL] 真實模型跑一輪
   - 理由：需要真實的 API key 與多天的額度，只能由使用者在本機執行。
   - 指令：`./bin/mrinspect eval -quality`
   - 記錄：整體 recall、警報率、沒有行號的數量、`signal` 的值。
+  - 結果（2027-01-01 跑完，single 模式，12 題各 3 次，36 次全部完成，`complete: true`）：
+    - 整體 recall：21/24（88%）
+    - 配對題 recall：9/12（75%）
+    - 對照題警報率：5/12（42%）
+    - 沒有行號的 finding：0 筆
+    - `signal`：yes（配對題 recall 高於警報率）
+  - 過程：provider 多次回 503、504，一次回 429，分 6 次執行才跑完；已完成的次由進度檔沿用，沒有重送。
